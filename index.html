@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BÖVI Hub">
+<meta name="theme-color" content="#1e1e1e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="boevi-icon-180-v2.png">
+<link rel="stylesheet" href="hub.css">
+<title>BÖVI Hub</title>
+</head>
+<body>
+<div id="splash"><img src="logo.png" alt="BÖVI"></div>
+
+<!-- Anmelden -->
+<section id="sLogin" class="screen" hidden>
+  <div class="center">
+    <img class="biglogo" src="logo.png" alt="">
+    <h1>BÖVI Hub</h1>
+    <p class="dim" id="loginTxt">Mit deinem Vereinskonto (Microsoft 365) anmelden.</p>
+    <button class="big" id="btnLogin">Anmelden</button>
+    <p class="err" id="loginErr" hidden></p>
+  </div>
+</section>
+
+<!-- Pakete -->
+<section id="sList" class="screen" hidden>
+  <header class="bar">
+    <img class="hlogo" src="logo.png" alt=""><b class="brand">BÖVI Hub</b>
+    <span class="grow"></span>
+    <span class="net" id="net"></span>
+    <button class="icon" id="btnReload" title="Neu laden">↻</button>
+    <button class="ghost small" id="btnLogout">Abmelden</button>
+  </header>
+  <div class="who dim" id="who"></div>
+  <div class="list" id="pkgList"></div>
+</section>
+
+<!-- Paket ansehen -->
+<section id="sPkg" class="screen" hidden>
+  <header class="bar">
+    <button class="back" id="btnBack">‹ Pakete</button>
+    <b class="pname" id="pName"></b>
+    <span class="grow"></span>
+    <span class="sync dim" id="sync"></span>
+    <button class="ghost small" id="btnOffline">Aufs iPad laden</button>
+  </header>
+  <div class="main">
+    <aside class="side"><div class="tabs"><button class="on" data-tab="clips">CLIPS</button><button data-tab="flags">FAHNEN</button></div><div class="rows" id="rows"></div></aside>
+    <div class="stage">
+      <div class="vwrap"><video id="vid" playsinline webkit-playsinline preload="auto"></video><div class="vmsg" id="vmsg" hidden></div></div>
+      <div class="cap"><span id="capTxt"></span><span class="grow"></span><button class="flag" id="btnFlag" title="Fahne setzen">⚑</button><button class="note" id="btnNote" title="Notiz">✎</button></div>
+      <div class="ctl">
+        <button id="cPrev" title="Vorheriger Clip">⏮</button>
+        <button id="cBack" title="5 Sek. zurück">↺5</button>
+        <button id="cPlay" class="play" title="Abspielen">▶</button>
+        <button id="cFwd" title="5 Sek. vor">5↻</button>
+        <button id="cNext" title="Nächster Clip">⏭</button>
+        <div class="prog" id="prog"><i id="progI"></i></div>
+        <span class="time" id="time">0:00 / 0:00</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Notiz -->
+<div id="noteDlg" class="dlg" hidden><div class="dlgc"><b>Notiz zu dieser Szene</b><textarea id="noteTxt" rows="4" placeholder="z.B. in der Besprechung zeigen"></textarea><div class="row"><span class="grow"></span><button class="ghost" id="noteCan">Abbrechen</button><button class="big" id="noteOk">Speichern</button></div></div></div>
+<div id="toast" hidden></div>
+<script src="hub.js"></script>
+</body>
+</html>

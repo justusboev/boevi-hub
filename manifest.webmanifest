@@ -1,0 +1,13 @@
+{
+  "name": "BÖVI Hub",
+  "short_name": "BÖVI Hub",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d1620",
+  "theme_color": "#1e1e1e",
+  "icons": [
+    { "src": "boevi-icon-180-v2.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "boevi-icon-512-v2.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
