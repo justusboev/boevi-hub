@@ -18,7 +18,11 @@ const toggleTheme = () => { setTheme(document.documentElement.classList.contains
 // ---------------------------------------------------------------- Verbindung (Link: #w=Vermittler&r=Paket-Link&f=Rückmelde-Link)
 let CFG = LS.get('hub-cfg2', {});
 if (!CFG.w && location.protocol === 'https:' && /workers\.dev$|pages\.dev$/.test(location.hostname)) CFG.w = location.origin;
-{ const h = new URLSearchParams(location.hash.slice(1)); if (h.get('w') && h.get('r')) { CFG = { ...CFG, w: h.get('w').replace(/\/+$/, ''), r: h.get('r'), f: h.get('f') || '' }; LS.set('hub-cfg2', CFG); history.replaceState(null, '', location.pathname + location.search); } }
+// Verbindung aus dem Link lesen (#… oder ?…) und in der Adresse lassen: iPhone/iPad legen die App mit genau dieser Adresse
+// auf den Home-Bildschirm, und die Home-Bildschirm-App hat einen eigenen Speicher.
+{ const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search), src = h.get('w') && h.get('r') ? h : q;
+  if (src.get('w') && src.get('r')) { CFG = { ...CFG, w: src.get('w').replace(/\/+$/, ''), r: src.get('r'), f: src.get('f') || '' }; LS.set('hub-cfg2', CFG); }
+  if (CFG.w && CFG.r) { const want = `?${new URLSearchParams({ w: CFG.w, r: CFG.r, f: CFG.f || '' })}`; if (location.search !== want || location.hash) history.replaceState(null, '', location.pathname + want); } }
 const api = (path, q) => `${CFG.w}/api/${path}?${new URLSearchParams(q)}`;
 async function getJson(p, tok = CFG.r) {
   let r;

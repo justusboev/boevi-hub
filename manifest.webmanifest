@@ -1,7 +1,6 @@
 {
   "name": "BÖVI Hub",
   "short_name": "BÖVI Hub",
-  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0d1620",
