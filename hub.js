@@ -10,68 +10,19 @@ const fmtDate = (iso) => { try { const d = new Date(iso); return d.toLocaleDateS
 function toast(t, ms = 2600) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
 function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; }
 
-// ---------------------------------------------------------------- Einstellungen aus dem Link (#c=…&t=…&d=…&r=…)
-let CFG = LS.get('hub-cfg', {});
-{ const h = new URLSearchParams(location.hash.slice(1)); if (h.get('c') && h.get('d') && h.get('r')) { CFG = { c: h.get('c'), t: h.get('t') || 'organizations', d: h.get('d'), r: h.get('r'), lb: h.get('lb') || '', gb: h.get('gb') || '' }; LS.set('hub-cfg', CFG); history.replaceState(null, '', location.pathname + location.search); } }
-const LOGIN = () => CFG.lb || 'https://login.microsoftonline.com';
-const GRAPH = () => CFG.gb || 'https://graph.microsoft.com/v1.0';
-const REDIR = location.origin + location.pathname;
-const SCOPES = 'offline_access openid profile User.Read Files.ReadWrite.All';
-const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const rnd = (n) => b64u(crypto.getRandomValues(new Uint8Array(n)));
-
-// ---------------------------------------------------------------- Anmeldung
-let TOK = LS.get('hub-tok');
-async function startLogin() {
-  const v = rnd(48), st = rnd(16), ch = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
-  LS.set('hub-pkce', { v, st });
-  const q = new URLSearchParams({ client_id: CFG.c, response_type: 'code', redirect_uri: REDIR, response_mode: 'query', scope: SCOPES, code_challenge: ch, code_challenge_method: 'S256', state: st, prompt: 'select_account' });
-  location.assign(`${LOGIN()}/${encodeURIComponent(CFG.t)}/oauth2/v2.0/authorize?${q}`);
+// ---------------------------------------------------------------- Einstellungen aus dem Link (#w=Vermittler&r=Paket-Link&f=Rückmelde-Link)
+let CFG = LS.get('hub-cfg2', {});
+{ const h = new URLSearchParams(location.hash.slice(1)); if (h.get('w') && h.get('r')) { CFG = { ...CFG, w: h.get('w').replace(/\/+$/, ''), r: h.get('r'), f: h.get('f') || '' }; LS.set('hub-cfg2', CFG); history.replaceState(null, '', location.pathname + location.search); } }
+const api = (path, q) => `${CFG.w}/api/${path}?${new URLSearchParams(q)}`;
+async function getJson(p, tok = CFG.r) {
+  let r;
+  try { r = await fetch(api('json', { t: tok, p }), { headers: { 'X-Pw': CFG.pw || '' }, cache: 'no-store' }); }
+  catch { throw new Error('Keine Verbindung zum Hub'); }
+  if (r.status === 401) throw Object.assign(new Error('Passwort falsch'), { login: true });
+  if (!r.ok) return null;
+  return r.json();
 }
-async function tokenReq(p) {
-  const r = await fetch(`${LOGIN()}/${encodeURIComponent(CFG.t)}/oauth2/v2.0/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: CFG.c, scope: SCOPES, ...p }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) throw new Error(j.error_description ? j.error_description.split('\n')[0].split(' Trace ID')[0] : `Anmeldung fehlgeschlagen (${r.status})`);
-  TOK = { at: j.access_token, rt: j.refresh_token || (TOK && TOK.rt), exp: Date.now() + (j.expires_in || 3600) * 1000 }; LS.set('hub-tok', TOK); return TOK.at;
-}
-async function finishLogin() {
-  const q = new URLSearchParams(location.search); if (!q.get('code') && !q.get('error')) return false;
-  history.replaceState(null, '', location.pathname);
-  const pk = LS.get('hub-pkce'); LS.del('hub-pkce');
-  if (q.get('error')) throw new Error(q.get('error_description') || 'Anmeldung abgebrochen');
-  if (!pk || pk.st !== q.get('state')) throw new Error('Anmeldung ungültig, bitte nochmal');
-  await tokenReq({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIR, code_verifier: pk.v });
-  return true;
-}
-async function token() {
-  if (!TOK) throw Object.assign(new Error('Nicht angemeldet'), { login: true });
-  if (TOK.exp - 90000 > Date.now()) return TOK.at;
-  if (!TOK.rt) throw Object.assign(new Error('Anmeldung abgelaufen'), { login: true });
-  try { return await tokenReq({ grant_type: 'refresh_token', refresh_token: TOK.rt }); }
-  catch (e) { if (!navigator.onLine) throw e; TOK = null; LS.del('hub-tok'); throw Object.assign(new Error('Bitte neu anmelden'), { login: true }); }
-}
-async function g(method, path, body, headers = {}) {
-  for (let a = 0; ; a++) {
-    const at = await token();
-    const r = await fetch(path.startsWith('http') ? path : GRAPH() + path, { method, headers: { Authorization: `Bearer ${at}`, ...headers }, body });
-    if (r.status === 401 && a === 0) { TOK.exp = 0; continue; }
-    if ((r.status === 429 || r.status >= 500) && a < 3) { await new Promise((ok) => setTimeout(ok, (+r.headers.get('retry-after') || 2 ** a) * 1000)); continue; }
-    if (r.status === 404) return null;
-    if (!r.ok) { const j = await r.json().catch(() => null); throw new Error((j && j.error && j.error.message) || `OneDrive-Fehler ${r.status}`); }
-    return r.status === 204 ? null : r.json();
-  }
-}
-const encP = (p) => p.split('/').map(encodeURIComponent).join('/');
-const item = (p) => `/drives/${encodeURIComponent(CFG.d)}/items/${encodeURIComponent(CFG.r)}:/${encP(p)}:`;
-async function getJson(p) {
-  const it = await g('GET', item(p)); if (!it) return null;
-  const url = it['@microsoft.graph.downloadUrl'];
-  const r = url ? await fetch(url) : null;
-  if (r && r.ok) return r.json();
-  // Ersatzweg ohne direkte Download-Adresse
-  const at = await token(); const r2 = await fetch(GRAPH() + item(p) + '/content', { headers: { Authorization: `Bearer ${at}` } });
-  return r2.ok ? r2.json() : null;
-}
+const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 
 // ---------------------------------------------------------------- Zustand
 const ST = { me: LS.get('hub-me'), idx: LS.get('hub-idx'), pkg: null, man: null, files: {}, filesAt: 0, cur: null, open: new Set(), tab: 'clips', fb: {}, fbDirty: false, seen: LS.get('hub-seen', {}) };
@@ -85,10 +36,9 @@ async function loadList(quiet) {
   renderList();
   if (!navigator.onLine) return;
   try {
-    if (!ST.me) { const me = await g('GET', '/me?$select=displayName,mail,userPrincipalName'); ST.me = { name: me.displayName || '', mail: (me.mail || me.userPrincipalName || '').toLowerCase() }; LS.set('hub-me', ST.me); $('#who').textContent = `Angemeldet: ${ST.me.name}`; }
     const idx = await getJson('index.json');
     ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); renderList();
-  } catch (e) { if (e.login) return needLogin(); if (!quiet) toast(e.message); }
+  } catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
 async function renderList() {
   const L = (ST.idx && ST.idx.pakete) || [], el = $('#pkgList');
@@ -105,25 +55,16 @@ async function offlineSet() { const s = new Set(); try { const c = await caches.
 async function cachedBlob(pkg, f) { try { const c = await caches.open(MEDIA); const r = await c.match(mKey(pkg, f)); return r ? r.blob() : null; } catch { return null; } }
 
 // ---------------------------------------------------------------- Paket öffnen
-async function refreshFiles() {
-  const out = {}; let url = item(`pakete/${ST.pkg}`) + '/children?$top=999';
-  while (url) { const j = await g('GET', url); if (!j) break; for (const f of j.value || []) out[f.name] = { id: f.id, url: f['@microsoft.graph.downloadUrl'], size: f.size }; url = j['@odata.nextLink'] || null; }
-  ST.files = out; ST.filesAt = Date.now();
-}
 async function openPkg(id) {
-  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.cur = null; ST.files = {}; ST.filesAt = 0;
+  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.cur = null;
   show('sPkg'); $('#pName').textContent = ST.man ? ST.man.name : '…'; $('#sync').textContent = '';
   renderRows();
   if (navigator.onLine) {
     try {
-      await refreshFiles();
-      const f = ST.files['paket.json']; let man = null;
-      if (f && f.url) { const r = await fetch(f.url); if (r.ok) man = await r.json(); }
-      if (!man) man = await getJson(`pakete/${id}/paket.json`);
+      const man = await getJson(`pakete/${id}/paket.json`);
       if (man) { ST.man = man; LS.set('hub-pkg:' + id, man); }
-      // eigene Rückmeldung vom Server holen (falls auf anderem Gerät gesetzt)
-      if (ST.me && !ST.fbDirty) { const fb = await getJson(`rueckmeldung/${id}/${fbName()}`); if (fb && fb.flags) { ST.fb = { ...fb.flags, ...ST.fb }; LS.set('hub-fb:' + id, ST.fb); } }
-    } catch (e) { if (e.login) return needLogin(); toast(e.message); }
+      if (ST.me && CFG.f && !LS.get('hub-fbdirty:' + id)) { const fb = await getJson(`${id}/${fbName()}`, CFG.f).catch(() => null); if (fb && fb.flags) { ST.fb = { ...fb.flags, ...ST.fb }; LS.set('hub-fb:' + id, ST.fb); } }
+    } catch (e) { if (e.login) return needLogin(e.message); toast(e.message); }
   }
   if (!ST.man) { $('#rows').innerHTML = '<div class="empty">Paket nicht gefunden. Es wurde vielleicht gelöscht.</div>'; return; }
   ST.seen[id] = ST.man.updated; LS.set('hub-seen', ST.seen);
@@ -163,9 +104,7 @@ async function selectClip(cid, play) {
   const b = await cachedBlob(ST.pkg, x.c.file); if (b) src = blobUrl = URL.createObjectURL(b);
   if (!src) {
     if (!navigator.onLine) { v.removeAttribute('src'); v.load(); msg.textContent = 'Offline: dieses Paket ist nicht aufs iPad geladen.'; msg.hidden = false; return; }
-    try { if (!ST.files[x.c.file] || Date.now() - ST.filesAt > 40 * 60 * 1000) await refreshFiles(); } catch (e) { if (e.login) return needLogin(); }
-    const f = ST.files[x.c.file]; if (!f || !f.url) { msg.textContent = 'Video nicht gefunden. Vielleicht wird das Paket gerade aktualisiert.'; msg.hidden = false; return; }
-    src = f.url;
+    src = x.c.url || fileUrl(`pakete/${ST.pkg}/${x.c.file}`);
   }
   if (ST.cur !== cid) return;
   v.src = src; v.load();
@@ -189,9 +128,10 @@ function wirePlayer() {
   const v = V();
   ['timeupdate', 'play', 'pause', 'loadedmetadata', 'seeked'].forEach((e) => v.addEventListener(e, tick));
   v.addEventListener('ended', () => step(1));
-  v.addEventListener('error', async () => {
-    if (!ST.cur || blobUrl || !navigator.onLine) return;
-    if (Date.now() - ST.filesAt > 30000) { try { await refreshFiles(); selectClip(ST.cur, true); } catch {} }
+  v.addEventListener('error', () => {
+    // Clip-Link geht nicht (z.B. abgelaufen): über den Vermittler versuchen
+    const { x } = curInfo(); if (!x || blobUrl || !navigator.onLine) return;
+    const alt = fileUrl(`pakete/${ST.pkg}/${x.c.file}`); if (v.src !== alt) { v.src = alt; v.load(); v.play().catch(() => {}); }
   });
   $('#cPlay').onclick = () => (v.paused ? v.play().catch(() => {}) : v.pause());
   $('#cPrev').onclick = () => (v.currentTime > 1.5 ? (v.currentTime = 0) : step(-1));
@@ -203,7 +143,7 @@ function wirePlayer() {
 }
 
 // ---------------------------------------------------------------- Fahnen und Notizen (gehen zurück an BÖVI)
-const fbName = () => (ST.me && ST.me.mail ? ST.me.mail.replace(/[^a-z0-9._-]+/gi, '_') : 'co') + '.json';
+const fbName = () => (ST.me && ST.me.name ? ST.me.name.toLowerCase().replace(/[^a-z0-9äöüß._-]+/gi, '_') : 'co') + '.json';
 function setFb(cid, ch) {
   const o = { ...(ST.fb[cid] || {}), ...ch, t: new Date().toISOString() };
   if (!o.f && !o.n) delete ST.fb[cid]; else ST.fb[cid] = o;
@@ -216,10 +156,13 @@ async function fbFlush() {
   $('#sync').textContent = 'sendet …'; $('#sync').classList.remove('ok');
   try {
     const body = JSON.stringify({ v: 1, pkg: pk, by: ST.me || {}, at: new Date().toISOString(), flags: LS.get('hub-fb:' + pk, {}) });
-    await g('PUT', item(`rueckmeldung/${pk}/${fbName()}`) + '/content', body, { 'Content-Type': 'application/json' });
+    if (!CFG.f) throw new Error('kein Rückmelde-Link');
+    const r = await fetch(api('put', { t: CFG.f, p: `${pk}/${fbName()}` }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body });
+    if (r.status === 401) throw Object.assign(new Error('Passwort falsch'), { login: true });
+    if (!r.ok) throw new Error('Fehler ' + r.status);
     LS.del('hub-fbdirty:' + pk); if (pk === ST.pkg) ST.fbDirty = false;
     $('#sync').textContent = '✓ an den Analysten gesendet'; $('#sync').classList.add('ok');
-  } catch (e) { if (e.login) return needLogin(); $('#sync').textContent = 'Senden fehlgeschlagen, neuer Versuch gleich'; setTimeout(fbFlush, 15000); }
+  } catch (e) { if (e.login) return needLogin(e.message); $('#sync').textContent = 'Senden fehlgeschlagen, neuer Versuch gleich'; setTimeout(fbFlush, 15000); }
 }
 
 // ---------------------------------------------------------------- Aufs iPad laden
@@ -230,12 +173,10 @@ async function offlineToggle() {
   if (!navigator.onLine) return toast('Dafür braucht es Netz');
   const L = clipsAll(); let i = 0;
   try {
-    await refreshFiles();
     for (const { c: cl } of L) {
       i++; $('#btnOffline').textContent = `Lade ${i}/${L.length} …`;
       if (await c.match(mKey(pk, cl.file))) continue;
-      const f = ST.files[cl.file]; if (!f || !f.url) continue;
-      const r = await fetch(f.url); if (!r.ok) throw new Error('Download fehlgeschlagen');
+      const r = await fetch(fileUrl(`pakete/${pk}/${cl.file}`)); if (!r.ok) throw new Error('Download fehlgeschlagen');
       await c.put(mKey(pk, cl.file), new Response(await r.blob(), { headers: { 'Content-Type': 'video/mp4' } }));
     }
     toast('Paket ist jetzt auf dem iPad'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -246,15 +187,29 @@ async function offlineToggle() {
 // ---------------------------------------------------------------- Start
 function needLogin(err) {
   show('sLogin');
-  const ok = CFG.c && CFG.d && CFG.r;
-  $('#btnLogin').hidden = !ok;
-  $('#loginTxt').textContent = ok ? 'Mit deinem Vereinskonto (Microsoft 365) anmelden.' : 'Bitte den Link aus BÖVI einmal hier öffnen (vom Analysten).';
+  const ok = !!(CFG.w && CFG.r);
+  $('#loginForm').hidden = !ok;
+  $('#loginTxt').textContent = ok ? 'Dein Name und das Passwort vom Analysten.' : 'Bitte den Link vom Analysten einmal hier öffnen.';
+  if (ST.me) $('#inName').value = ST.me.name;
   const e = $('#loginErr'); e.hidden = !err; if (err) e.textContent = err;
+}
+async function doLogin() {
+  const name = $('#inName').value.trim(), pw = $('#inPw').value;
+  if (!name || !pw) return needLogin('Bitte Name und Passwort eingeben');
+  CFG.pw = pw; $('#btnLogin').disabled = true;
+  try {
+    const idx = await getJson('index.json');
+    ST.me = { name }; LS.set('hub-me', ST.me); LS.set('hub-cfg2', CFG);
+    ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx);
+    $('#inPw').value = ''; loadList(true);
+  } catch (e) { CFG.pw = ''; needLogin(e.message); }
+  finally { $('#btnLogin').disabled = false; }
 }
 async function boot() {
   wirePlayer();
-  $('#btnLogin').onclick = () => startLogin();
-  $('#btnLogout').onclick = () => { TOK = null; ST.me = null; LS.del('hub-tok'); LS.del('hub-me'); needLogin(); };
+  $('#btnLogin').onclick = () => doLogin();
+  $('#inPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  $('#btnLogout').onclick = () => { CFG.pw = ''; LS.set('hub-cfg2', CFG); needLogin(); };
   $('#btnReload').onclick = () => loadList();
   $('#btnBack').onclick = () => { V().pause(); fbFlush(); loadList(true); };
   $('#btnFlag').onclick = () => { if (ST.cur) setFb(ST.cur, { f: !(ST.fb[ST.cur] && ST.fb[ST.cur].f) }); };
@@ -265,10 +220,8 @@ async function boot() {
   document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => { ST.tab = b.dataset.tab; document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b)); renderRows(); }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(() => $('#splash').classList.add('out'), 700);
-  try { if (await finishLogin()) ST.me = null; } catch (e) { return needLogin(e.message); }
-  if (!CFG.c || !TOK) return needLogin();
+  if (!CFG.w || !CFG.r || !CFG.pw || !ST.me) return needLogin();
   loadList();
-  // offene Rückmeldungen nachsenden
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('hub-fbdirty:')) { const pk = k.slice(12); const keep = ST.pkg; ST.pkg = pk; await fbFlush(); ST.pkg = keep; } }
 }
 boot();
