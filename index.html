@@ -40,6 +40,7 @@
   </header>
   <div class="filters">
     <input id="q" type="search" placeholder="Suchen …" autocomplete="off">
+    <div class="chips folders" id="folders" hidden></div>
     <div class="chips" id="chips"><button data-f="all" class="on">Alle</button><button data-f="new">Neu</button><button data-f="offl">Auf dem Gerät</button><button data-f="flag">Mit Fahnen</button></div>
   </div>
   <div class="list" id="pkgList"></div>
@@ -93,7 +94,7 @@
 <div id="infoDlg" class="dlg" hidden><div class="dlgc"><div id="infoBody" class="info"></div><div class="row"><span class="grow"></span><button class="ghost" id="infoClose">Schließen</button><button class="big" id="infoPlay">Abspielen</button></div></div></div>
 
 <!-- Notiz -->
-<div id="noteDlg" class="dlg" hidden><div class="dlgc"><b>Notiz zu dieser Szene</b><textarea id="noteTxt" rows="4" placeholder="z.B. in der Besprechung zeigen"></textarea><div class="row"><span class="grow"></span><button class="ghost" id="noteCan">Abbrechen</button><button class="big" id="noteOk">Speichern</button></div></div></div>
+<div id="noteDlg" class="dlg" hidden><div class="dlgc"><div class="thr" id="thr" hidden></div><div class="row rep" id="repRow" hidden><input id="repTxt" placeholder="Antworten …" autocomplete="off"><button class="big sm" id="repSend">Senden</button></div><b>Deine Notiz zu dieser Szene</b><textarea id="noteTxt" rows="4" placeholder="z.B. in der Besprechung zeigen"></textarea><div class="row"><span class="grow"></span><button class="ghost" id="noteCan">Abbrechen</button><button class="big" id="noteOk">Speichern</button></div></div></div>
 <div id="menu" class="menu" hidden></div>
 <div id="toast" hidden></div>
 <script src="hub.js"></script>

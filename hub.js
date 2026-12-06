@@ -35,13 +35,22 @@ async function getJson(p, tok = CFG.r) {
 const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.3';
+const APP_VER = '1.4';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
-const ST = { me: LS.get('hub-me'), idx: LS.get('hub-idx'), pkg: null, man: null, cur: null, fb: {}, fbDirty: false, seen: LS.get('hub-seen', {}), q: '', filt: 'all',
+const ST = { fold: LS.get('hub-fold', '*'), re: {}, me: LS.get('hub-me'), idx: LS.get('hub-idx'), pkg: null, man: null, cur: null, fb: {}, fbDirty: false, seen: LS.get('hub-seen', {}), q: '', filt: 'all',
   mode: LS.get('hub-mode', 'through'), rate: LS.get('hub-rate', 1), title: LS.get('hub-title', true), onlyFl: false };
 const meBy = () => ({ name: (ST.me && ST.me.name) || 'Co-Trainer', kz: (ST.me && ST.me.kz) || kzOf(ST.me && ST.me.name), dev: DEV });
+const devTyp = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : 'Browser';
+// Beim Analysten in der Trainer-Liste melden (wer, welches Gerät, wann zuletzt)
+async function devPing(force) {
+  if (!CFG.f || !CFG.pw || !ST.me || !navigator.onLine) return;
+  const now = Date.now(); if (!force && now - (devPing.last || 0) < 120000) return; devPing.last = now;
+  const first = LS.get('hub-first') || new Date().toISOString(); LS.set('hub-first', first);
+  const body = { v: 1, ...meBy(), typ: devTyp(), ver: APP_VER, first, last: new Date().toISOString(), lastPkg: LS.get('hub-lastpkg', ''), lastPkgName: LS.get('hub-lastpkgname', '') };
+  try { await fetch(api('put', { t: CFG.f, p: `_geraete/g-${DEV}.json` }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch {}
+}
 function applyRows() { document.documentElement.classList.toggle('bigrows', LS.get('hub-rows', 'normal') === 'gross'); }
 applyRows();
 const net = () => { const el = $('#net'); if (el) el.textContent = navigator.onLine ? '' : 'offline'; };
@@ -58,15 +67,27 @@ async function renderList() {
   const el = $('#pkgList');
   let L = ((ST.idx && ST.idx.pakete) || []).slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'de', { numeric: true }));
   const offl = await offlineSet();
+  const nowIso = new Date().toISOString();
+  L = L.filter((p) => !p.from || p.from <= nowIso); // „sichtbar ab“ vom Analysten
+  const folders = [...new Set(L.map((p) => p.folder || '').filter(Boolean))].sort();
+  const fc = $('#folders'); fc.hidden = !folders.length;
+  if (ST.fold && ST.fold !== '*' && ST.fold !== '' && !folders.includes(ST.fold)) ST.fold = '*';
+  fc.innerHTML = folders.length ? [['*', 'Alle Ordner'], ...folders.map((f) => [f, f]), ...(L.some((p) => !p.folder) ? [['', 'Ohne Ordner']] : [])].map(([v, l]) => `<button data-o="${esc(v)}" class="${(ST.fold || '*') === v ? 'on' : ''}">${v && v !== '*' ? '▸ ' : ''}${esc(l)}</button>`).join('') : '';
+  fc.querySelectorAll('button').forEach((b) => (b.onclick = () => { ST.fold = b.dataset.o; LS.set('hub-fold', ST.fold); renderList(); }));
+  if (ST.fold !== undefined && ST.fold !== '*') L = L.filter((p) => (p.folder || '') === ST.fold);
   const q = ST.q.trim().toLowerCase();
   if (q) L = L.filter((p) => String(p.name).toLowerCase().includes(q));
   if (ST.filt === 'new') L = L.filter((p) => ST.seen[p.id] !== p.updated);
   if (ST.filt === 'offl') L = L.filter((p) => offl.has(p.id));
   if (ST.filt === 'flag') L = L.filter((p) => Object.keys(LS.get('hub-fb:' + p.id, {})).length);
   if (!L.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : 'Noch keine Pakete im Hub.'}</div>`; return; }
+  const grp = folders.length && (ST.fold || '*') === '*' && !q;
+  if (grp) { const ord = (p) => (p.folder ? folders.indexOf(p.folder) : 999); L.sort((a, b) => ord(a) - ord(b)); }
+  let lastF = null;
   el.innerHTML = L.map((p) => {
+    const head = grp && (p.folder || '') !== lastF ? `<div class="fhead">${esc((lastF = p.folder || '') || 'Ohne Ordner')}</div>` : '';
     const nf = Object.keys(LS.get('hub-fb:' + p.id, {})).length;
-    return `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
+    return head + `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
       <span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.clips || 0} Clips · ${fmt(p.dur)} · ${esc(fmtDate(p.updated))}</span>
       <span class="tags">${offl.has(p.id) ? '<span class="tag offl">auf dem Gerät</span>' : ''}${nf ? `<span class="tag fl">⚑ ${nf}</span>` : ''}</span></span></button>`;
   }).join('');
@@ -81,7 +102,7 @@ async function cachedBlob(pkg, f) { try { const c = await caches.open(MEDIA); co
 
 // ---------------------------------------------------------------- Paket öffnen
 async function openPkg(id) {
-  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.cur = null;
+  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.re = LS.get('hub-re:' + id, {}); ST.cur = null; ST.onlyFl = false;
   show('sPkg'); $('#pName').textContent = ST.man ? ST.man.name : '…'; $('#sync').textContent = '';
   renderTl();
   if (navigator.onLine) {
@@ -103,6 +124,7 @@ async function openPkg(id) {
   if (!ST.man) { $('#tl').innerHTML = '<div class="empty">Paket nicht gefunden. Es wurde vielleicht gelöscht.</div>'; return; }
   // "gesehen" an den Analysten melden
   if (ST.seen[id] !== ST.man.updated) { ST.seen[id] = ST.man.updated; LS.set('hub-seen', ST.seen); }
+  LS.set('hub-lastpkg', id); LS.set('hub-lastpkgname', ST.man.name); devPing(true);
   LS.set('hub-seenat:' + id, new Date().toISOString()); LS.set('hub-fbdirty:' + id, true); setTimeout(fbFlush, 400);
   $('#pName').textContent = ST.man.name;
   renderTl(); updOfflineBtn(); updModeBtns();
@@ -121,7 +143,7 @@ function renderTl() {
     return `<div class="orow${isCur ? ' cur' : ''}" style="--gc:${esc(row.color || '#9aa4b2')}"><div class="rn">${ri + 1}</div><div class="rname">${esc(row.name)}</div><div class="clips">${row.clips.map((c) => {
       const fb = ST.fb[c.id] || {}, w = Math.max(44, Math.round((c.dur || 3) * pxs));
       const off = ST.onlyFl && !fb.f;
-      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}" data-c="${esc(c.id)}" style="width:${w}px">${c.id === ST.cur ? '▶' : ''}${fb.f ? '<b class="fl">⚑</b>' : ''}${fb.n ? '<b class="nt">●</b>' : ''}<span>${esc(clipLabel(c))}</span></div>`;
+      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}" data-c="${esc(c.id)}" style="width:${w}px">${c.id === ST.cur ? '▶' : ''}${fb.f ? '<b class="fl">⚑</b>' : ''}${fb.n ? '<b class="nt">●</b>' : ''}${unread(c.id) ? '<b class="re">↩</b>' : ''}<span>${esc(clipLabel(c))}</span></div>`;
     }).join('')}</div></div>`;
   }).join('');
   const cur = el.querySelector('.clip.cur'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -155,9 +177,25 @@ const noteOf = (c) => { const n = String(c.name || '').trim().replace(/^\d+\s*\|
 function showClipInfo(cid) {
   const x = clipsAll().find((y) => y.c.id === cid); if (!x) return;
   const fb = ST.fb[cid] || {}, n = noteOf(x.c);
-  $('#infoBody').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<p>${esc(n)}</p>` : '<p class="dim">Keine Notiz vom Analysten</p>'}${fb.f || fb.n ? `<div class="mine">${fb.f ? '<span class="fl">⚑ Deine Fahne</span>' : ''}${fb.n ? `<p>${esc(fb.n)}</p>` : ''}</div>` : ''}`;
+  $('#infoBody').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<p>${esc(n)}</p>` : '<p class="dim">Keine Notiz vom Analysten</p>'}${fb.f || fb.n ? `<div class="mine">${fb.f ? '<span class="fl">⚑ Deine Fahne</span>' : ''}${fb.n ? `<p>${esc(fb.n)}</p>` : ''}</div>` : ''}${thread(cid).map((r) => `<div class="msg${r.me ? ' me' : ''}"><span>${esc(r.n)}</span><small>${r.me ? 'Du' : esc(r.by || 'Analyst')} · ${esc(fmtDate(r.t))}</small></div>`).join('')}`;
+  if (unread(cid)) { markRead(cid); renderTl(); }
   $('#infoPlay').onclick = () => { $('#infoDlg').hidden = true; selectClip(cid, true); };
   $('#infoDlg').hidden = false;
+}
+function renderThread(cid) {
+  const L = thread(cid), el = $('#thr');
+  el.innerHTML = L.map((r) => `<div class="msg${r.me ? ' me' : ''}"><span>${esc(r.n)}</span><small>${r.me ? 'Du' : esc(r.by || 'Analyst')} · ${esc(fmtDate(r.t))}</small></div>`).join('');
+  el.hidden = !L.length; $('#repRow').hidden = !L.length; if (L.length) el.scrollTop = el.scrollHeight;
+}
+function openNote(cid) {
+  $('#noteTxt').value = (ST.fb[cid] && ST.fb[cid].n) || ''; $('#repTxt').value = '';
+  renderThread(cid); markRead(cid); renderTl();
+  $('#noteDlg').hidden = false; setTimeout(() => (thread(cid).length ? $('#repTxt') : $('#noteTxt')).focus(), 50);
+}
+function sendReply() {
+  const n = $('#repTxt').value.trim(); if (!n || !ST.cur) return;
+  const f = ST.fb[ST.cur] || {}; setFb(ST.cur, { r: [...(f.r || []), { n, t: new Date().toISOString() }] });
+  $('#repTxt').value = ''; renderThread(ST.cur);
 }
 function setOnlyFl(on) {
   const L = clipsAll().filter((y) => ST.fb[y.c.id] && ST.fb[y.c.id].f);
@@ -230,7 +268,18 @@ function wirePlayer() {
 const legacyName = () => (ST.me && ST.me.name ? ST.me.name.toLowerCase().replace(/[^a-z0-9äöüß._-]+/gi, '_') : 'co') + '.json';
 const fbName = () => `g-${DEV}.json`;
 // Vom Analysten gelöschte Fahnen/Notizen auch hier entfernen
+// Antworten des Analysten
+const thread = (cid) => { const mine = ((ST.re || {})[cid] || []).filter((r) => r.to === DEV || r.to === '*').map((r) => ({ ...r, me: false })); const f = ST.fb[cid] || {}; return [...mine, ...(f.r || []).map((r) => ({ ...r, me: true }))].sort((a, b) => String(a.t).localeCompare(String(b.t))); };
+const unread = (cid) => { const L = ((ST.re || {})[cid] || []).filter((r) => r.to === DEV || r.to === '*'); if (!L.length) return false; const last = L[L.length - 1].t; return String(last) > String(LS.get(`hub-read:${ST.pkg}:${cid}`, '')); };
+const markRead = (cid) => { LS.set(`hub-read:${ST.pkg}:${cid}`, new Date().toISOString()); };
+async function loadRe(pk) {
+  if (!CFG.f || !navigator.onLine) return;
+  const j = await getJson(`${pk}/_antworten.json`, CFG.f).catch(() => null); const re = (j && j.re) || {};
+  const ch = JSON.stringify(re) !== JSON.stringify(LS.get('hub-re:' + pk, {})); LS.set('hub-re:' + pk, re);
+  if (pk === ST.pkg && ch) { const had = Object.keys(ST.re || {}).length; ST.re = re; renderTl(); updCap(); if (had || Object.keys(re).length) { const n = clipsAll().filter((y) => unread(y.c.id)).length; if (n) toast(`Neue Antwort vom Analysten (${n} Szene${n > 1 ? 'n' : ''})`); } }
+}
 async function checkDel(pk) {
+  loadRe(pk);
   if (!CFG.f || !navigator.onLine) return;
   const j = await getJson(`${pk}/_entfernt.json`, CFG.f).catch(() => null); const D = j && j.del && j.del[DEV]; if (!D) return;
   const fb = pk === ST.pkg ? ST.fb : LS.get('hub-fb:' + pk, {}); let ch = 0;
@@ -242,7 +291,7 @@ async function checkDel(pk) {
 }
 function setFb(cid, ch) {
   const o = { ...(ST.fb[cid] || {}), ...ch, t: new Date().toISOString() };
-  if (!o.f && !o.n) delete ST.fb[cid]; else ST.fb[cid] = o;
+  if (!o.f && !o.n && !(o.r && o.r.length)) delete ST.fb[cid]; else ST.fb[cid] = o;
   LS.set('hub-fb:' + ST.pkg, ST.fb); ST.fbDirty = true; LS.set('hub-fbdirty:' + ST.pkg, true);
   renderTl(); updCap(); clearTimeout(setFb.t); setFb.t = setTimeout(fbFlush, 1200);
 }
@@ -342,7 +391,7 @@ async function renderSettings() {
     LS.set('hub-me', ST.me); $('#sKz').placeholder = kzOf(name);
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith('hub-fb:') || k.startsWith('hub-seenat:'))) LS.set('hub-fbdirty:' + k.split(':')[1], true); }
     clearTimeout(saveMe.t); saveMe.t = setTimeout(() => { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('hub-fbdirty:')) fbFlush(k.slice(12)); } }, 800);
-    toast('Gespeichert', 900);
+    devPing(true); toast('Gespeichert', 900);
   };
   $('#sName').onchange = saveMe; $('#sKz').onchange = saveMe;
   document.querySelectorAll('#setBody .seg').forEach((sg) => sg.querySelectorAll('button').forEach((b) => (b.onclick = () => {
@@ -385,7 +434,7 @@ async function doLogin() {
     const idx = await getJson('index.json');
     ST.me = { ...(ST.me && ST.me.name === name ? ST.me : {}), name }; LS.set('hub-me', ST.me); LS.set('hub-cfg2', CFG);
     ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx);
-    $('#inPw').value = ''; loadList(true);
+    $('#inPw').value = ''; loadList(true); devPing(true);
   } catch (e) { CFG.pw = ''; needLogin(e.message); }
   finally { $('#btnLogin').disabled = false; }
 }
@@ -402,7 +451,8 @@ async function boot() {
   $('#btnTheme').onclick = toggleTheme;
   $('#btnBack').onclick = () => { V().pause(); fbFlush(); loadList(true); };
   $('#btnFlag').onclick = () => { if (ST.cur) setFb(ST.cur, { f: !(ST.fb[ST.cur] && ST.fb[ST.cur].f) }); };
-  $('#btnNote').onclick = () => { if (!ST.cur) return; $('#noteTxt').value = (ST.fb[ST.cur] && ST.fb[ST.cur].n) || ''; $('#noteDlg').hidden = false; setTimeout(() => $('#noteTxt').focus(), 50); };
+  $('#btnNote').onclick = () => { if (ST.cur) openNote(ST.cur); };
+  $('#repSend').onclick = sendReply; $('#repTxt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } });
   $('#noteCan').onclick = () => ($('#noteDlg').hidden = true);
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
@@ -411,7 +461,8 @@ async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(() => $('#splash').classList.add('out'), 700);
   if (!CFG.w || !CFG.r || !CFG.pw || !ST.me) return needLogin();
-  loadList();
+  loadList(); devPing(true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { devPing(); if (ST.pkg && !$('#sPkg').hidden) checkDel(ST.pkg); } });
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('hub-fbdirty:')) fbFlush(k.slice(12)); }
 }
 boot();

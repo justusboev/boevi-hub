@@ -170,3 +170,19 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .tr .play svg { width: 26px; height: 26px; }
 .rt .flag.on svg { fill: var(--flag); stroke: var(--flag); }
 .rt .note.on svg { stroke: var(--note); }
+
+/* Ordner */
+.chips.folders { flex-basis: 100%; }
+.chips.folders button.on { background: var(--orange); border-color: var(--orange); }
+.fhead { grid-column: 1 / -1; font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); padding: 10px 2px 0; }
+/* Antworten */
+.clip .re { color: #4aa3ff; }
+.clip.cur .re { color: #fff; }
+.thr { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+.msg, .info .msg { align-self: flex-start; max-width: 88%; background: var(--btn); border-radius: 12px; padding: 7px 11px; display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.msg.me { align-self: flex-end; background: var(--cur); color: #fff; }
+.msg span { white-space: pre-wrap; word-break: break-word; font-size: 14.5px; }
+.msg small { font-size: 11px; opacity: .7; }
+.info { display: flex; flex-direction: column; max-height: 60vh; overflow: auto; }
+.rep input { flex: 1; font: inherit; color: var(--txt); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; -webkit-user-select: text; user-select: text; }
+.big.sm { padding: 9px 16px; font-size: 14px; }
