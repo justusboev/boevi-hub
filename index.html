@@ -36,7 +36,7 @@
     <span class="net" id="net"></span>
     <button class="tb" id="btnTheme" title="Hell / Dunkel"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" class="fill"/></svg></button>
     <button class="tb" id="btnReload" title="Neu laden"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg></button>
-    <button class="tb" id="btnLogout" title="Abmelden"><svg viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg></button>
+    <button class="tb" id="btnSet" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
   <div class="filters">
     <input id="q" type="search" placeholder="Suchen …" autocomplete="off">
@@ -53,12 +53,13 @@
     <span class="grow"></span>
     <span class="sync" id="sync"></span>
     <button class="tb lbl" id="btnOffline" title="Aufs Gerät laden"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Laden</span></button>
-    <button class="tb" id="btnTheme2" title="Hell / Dunkel"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 010 16z" class="fill"/></svg></button>
+    <button class="tb" id="btnSet2" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
   <div class="stage" id="stage">
     <video id="vid" playsinline webkit-playsinline preload="auto"></video>
     <div class="lower" id="lower"></div>
     <div class="vmsg" id="vmsg" hidden></div>
+    <button class="fullx" id="fullX" title="Vollbild beenden"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="prog" id="prog"><i id="progI"></i><b id="progK"></b></div>
   <div class="ctl">
@@ -71,6 +72,7 @@
       <button id="cNext" title="Nächster Clip"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></button>
     </div>
     <div class="rt">
+      <button id="cTitle" class="tx ttl on" title="Unterschrift ein/aus">T</button>
       <button id="cMode" class="tx" title="Wiedergabe-Modus">↻</button>
       <button id="cRate" class="tx" title="Tempo">1×</button>
       <button id="btnFlag" class="tx flag" title="Fahne"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button>
@@ -80,6 +82,15 @@
   </div>
   <div class="tl" id="tl"></div>
 </section>
+
+<!-- Einstellungen -->
+<section id="sSet" class="screen" hidden>
+  <header class="bar"><button class="back" id="btnSetBack">‹</button><b class="pname">Einstellungen</b><span class="grow"></span></header>
+  <div class="setb" id="setBody"></div>
+</section>
+
+<!-- ganzer Text einer Szene (lange drücken) -->
+<div id="infoDlg" class="dlg" hidden><div class="dlgc"><div id="infoBody" class="info"></div><div class="row"><span class="grow"></span><button class="ghost" id="infoClose">Schließen</button><button class="big" id="infoPlay">Abspielen</button></div></div></div>
 
 <!-- Notiz -->
 <div id="noteDlg" class="dlg" hidden><div class="dlgc"><b>Notiz zu dieser Szene</b><textarea id="noteTxt" rows="4" placeholder="z.B. in der Besprechung zeigen"></textarea><div class="row"><span class="grow"></span><button class="ghost" id="noteCan">Abbrechen</button><button class="big" id="noteOk">Speichern</button></div></div></div>

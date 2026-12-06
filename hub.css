@@ -63,7 +63,11 @@ h1 { margin: 0; font-size: 28px; }
 /* Video + Titel-Einblendung */
 .stage { flex: 1 1 auto; min-height: 140px; position: relative; background: var(--stage); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 video { width: 100%; height: 100%; object-fit: contain; background: #000; }
-.lower { position: absolute; left: 14px; bottom: 10px; font-weight: 900; font-style: italic; text-transform: uppercase; color: #fff; font-size: clamp(16px, 3.2vw, 34px); letter-spacing: .5px; text-shadow: 0 2px 8px rgba(0, 0, 0, .7); pointer-events: none; max-width: 80%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lower { position: absolute; left: 14px; bottom: 10px; color: #fff; text-shadow: 0 2px 8px rgba(0, 0, 0, .75); pointer-events: none; max-width: 86%; display: flex; flex-direction: column; gap: 2px; }
+.lower b { font-weight: 900; font-style: italic; text-transform: uppercase; font-size: clamp(16px, 3.2vw, 34px); letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lower span { font-style: italic; font-size: clamp(12px, 1.9vw, 19px); line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fullx { display: none; position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right)); z-index: 5; width: 44px; height: 44px; border-radius: 50%; background: rgba(0, 0, 0, .55); border: 1px solid rgba(255, 255, 255, .3); color: #fff; padding: 0; align-items: center; justify-content: center; }
+body.full .fullx { display: flex; }
 .vmsg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #aaa; text-align: center; padding: 20px; background: rgba(0, 0, 0, .6); }
 
 /* orange Zeitleiste: immer nur der aktuelle Clip */
@@ -103,6 +107,36 @@ video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .clip span { overflow: hidden; text-overflow: ellipsis; }
 
 /* Vollbild */
+.rt .ttl { font-family: Georgia, serif; font-size: 17px; opacity: .45; }
+.rt .ttl.on { opacity: 1; }
+#cMode.onl { color: var(--flag); }
+.clip.off { opacity: .35; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+.clip { -webkit-touch-callout: none; }
+.info b { font-size: 16px; }
+.info p { margin: 8px 0 0; font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.info .mine { margin-top: 12px; padding: 10px; border-radius: 8px; background: color-mix(in srgb, var(--note) 14%, transparent); border: 1px solid color-mix(in srgb, var(--note) 45%, transparent); }
+.info .mine p { margin-top: 4px; }
+.info .fl { color: var(--flag); font-weight: 700; }
+/* Einstellungen */
+.setb { flex: 1; overflow: auto; padding: 8px 16px 40px; max-width: 640px; width: 100%; margin: 0 auto; -webkit-overflow-scrolling: touch; }
+.setb h3 { font-size: 12.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 20px 4px 7px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px; display: flex; flex-direction: column; }
+.card label { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.card label input { font: inherit; color: var(--txt); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 60%; text-align: right; -webkit-user-select: text; user-select: text; }
+.card .li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.card > :last-child { border-bottom: 0; }
+.card .hint { font-size: 12.5px; color: var(--dim); margin: 8px 0; }
+.seg { display: flex; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
+.seg button { border: 0; background: none; padding: 6px 12px; border-radius: 7px; font-size: 13.5px; }
+.seg button.on { background: var(--cur); color: #fff; }
+.wide { width: 100%; margin: 8px 0; padding: 11px; }
+.wide.danger { color: #ff5d5d; }
+.wide:disabled { opacity: .4; }
+/* große Zeilen */
+html.bigrows .orow { height: 50px; }
+html.bigrows .clip { height: 40px; font-size: 15px; }
+html.bigrows .orow > .rname { font-size: 15.5px; }
 body.full #sPkg .bar, body.full #sPkg .tl { display: none; }
 
 /* iPhone hochkant */

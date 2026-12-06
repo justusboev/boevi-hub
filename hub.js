@@ -35,8 +35,15 @@ async function getJson(p, tok = CFG.r) {
 const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 
 // ---------------------------------------------------------------- Zustand
+const APP_VER = '1.3';
+// Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
+const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
+const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
 const ST = { me: LS.get('hub-me'), idx: LS.get('hub-idx'), pkg: null, man: null, cur: null, fb: {}, fbDirty: false, seen: LS.get('hub-seen', {}), q: '', filt: 'all',
-  mode: LS.get('hub-mode', 'through'), rate: LS.get('hub-rate', 1) };
+  mode: LS.get('hub-mode', 'through'), rate: LS.get('hub-rate', 1), title: LS.get('hub-title', true), onlyFl: false };
+const meBy = () => ({ name: (ST.me && ST.me.name) || 'Co-Trainer', kz: (ST.me && ST.me.kz) || kzOf(ST.me && ST.me.name), dev: DEV });
+function applyRows() { document.documentElement.classList.toggle('bigrows', LS.get('hub-rows', 'normal') === 'gross'); }
+applyRows();
 const net = () => { const el = $('#net'); if (el) el.textContent = navigator.onLine ? '' : 'offline'; };
 addEventListener('online', () => { net(); fbFlush(); }); addEventListener('offline', net);
 
@@ -44,7 +51,7 @@ addEventListener('online', () => { net(); fbFlush(); }); addEventListener('offli
 async function loadList(quiet) {
   show('sList'); net(); renderList();
   if (!navigator.onLine) return;
-  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); renderList(); }
+  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); renderList(); autoLoad(); }
   catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
 async function renderList() {
@@ -81,7 +88,16 @@ async function openPkg(id) {
     try {
       const man = await getJson(`pakete/${id}/paket.json`);
       if (man) { ST.man = man; LS.set('hub-pkg:' + id, man); }
-      if (ST.me && CFG.f && !LS.get('hub-fbdirty:' + id)) { const fb = await getJson(`${id}/${fbName()}`, CFG.f).catch(() => null); if (fb && fb.flags) { ST.fb = { ...fb.flags, ...ST.fb }; LS.set('hub-fb:' + id, ST.fb); } }
+      if (ST.me && CFG.f && !LS.get('hub-fbdirty:' + id)) {
+        let fb = await getJson(`${id}/${fbName()}`, CFG.f).catch(() => null);
+        if (!fb && !LS.get('hub-legdone:' + id)) { // früher hieß die Datei wie der Name: einmal übernehmen
+          const old = legacyName(); fb = await getJson(`${id}/${old}`, CFG.f).catch(() => null);
+          if (fb && fb.flags && !fb.gone) LS.set('hub-legacy:' + id, old); else fb = null;
+          LS.set('hub-legdone:' + id, true);
+        }
+        if (fb && fb.flags) { ST.fb = { ...fb.flags, ...ST.fb }; LS.set('hub-fb:' + id, ST.fb); if (LS.get('hub-legacy:' + id)) LS.set('hub-fbdirty:' + id, true); }
+      }
+      await checkDel(id);
     } catch (e) { if (e.login) return needLogin(e.message); toast(e.message); }
   }
   if (!ST.man) { $('#tl').innerHTML = '<div class="empty">Paket nicht gefunden. Es wurde vielleicht gelöscht.</div>'; return; }
@@ -104,10 +120,10 @@ function renderTl() {
     const isCur = row.clips.some((c) => c.id === ST.cur);
     return `<div class="orow${isCur ? ' cur' : ''}" style="--gc:${esc(row.color || '#9aa4b2')}"><div class="rn">${ri + 1}</div><div class="rname">${esc(row.name)}</div><div class="clips">${row.clips.map((c) => {
       const fb = ST.fb[c.id] || {}, w = Math.max(44, Math.round((c.dur || 3) * pxs));
-      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}" data-c="${esc(c.id)}" style="width:${w}px">${c.id === ST.cur ? '▶' : ''}${fb.f ? '<b class="fl">⚑</b>' : ''}${fb.n ? '<b class="nt">●</b>' : ''}<span>${esc(clipLabel(c))}</span></div>`;
+      const off = ST.onlyFl && !fb.f;
+      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}" data-c="${esc(c.id)}" style="width:${w}px">${c.id === ST.cur ? '▶' : ''}${fb.f ? '<b class="fl">⚑</b>' : ''}${fb.n ? '<b class="nt">●</b>' : ''}<span>${esc(clipLabel(c))}</span></div>`;
     }).join('')}</div></div>`;
   }).join('');
-  el.querySelectorAll('.clip').forEach((d) => (d.onclick = () => selectClip(d.dataset.c, true)));
   const cur = el.querySelector('.clip.cur'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -130,10 +146,31 @@ async function selectClip(cid, play) {
   v.src = src; v.load(); v.playbackRate = ST.rate;
   if (play) v.play().catch(() => {});
 }
-function step(d, play = true) { const { all, i } = curInfo(); const n = all[i + d]; if (n) selectClip(n.c.id, play); }
+function step(d, play = true) {
+  const { all, i } = curInfo(); let j = i + d;
+  if (ST.onlyFl) while (all[j] && !(ST.fb[all[j].c.id] && ST.fb[all[j].c.id].f)) j += d;
+  const n = all[j]; if (n) selectClip(n.c.id, play); else if (ST.onlyFl && d > 0 && play) toast('Letzte Szene mit Fahne', 1400);
+}
+const noteOf = (c) => { const n = String(c.name || '').trim().replace(/^\d+\s*\|\s*/, ''); return n && n !== String(c.nr) ? n : ''; };
+function showClipInfo(cid) {
+  const x = clipsAll().find((y) => y.c.id === cid); if (!x) return;
+  const fb = ST.fb[cid] || {}, n = noteOf(x.c);
+  $('#infoBody').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<p>${esc(n)}</p>` : '<p class="dim">Keine Notiz vom Analysten</p>'}${fb.f || fb.n ? `<div class="mine">${fb.f ? '<span class="fl">⚑ Deine Fahne</span>' : ''}${fb.n ? `<p>${esc(fb.n)}</p>` : ''}</div>` : ''}`;
+  $('#infoPlay').onclick = () => { $('#infoDlg').hidden = true; selectClip(cid, true); };
+  $('#infoDlg').hidden = false;
+}
+function setOnlyFl(on) {
+  const L = clipsAll().filter((y) => ST.fb[y.c.id] && ST.fb[y.c.id].f);
+  if (on && !L.length) return toast('Noch keine Szene mit Fahne');
+  ST.onlyFl = on; updModeBtns(); renderTl();
+  if (on && !(ST.fb[ST.cur] && ST.fb[ST.cur].f)) selectClip(L[0].c.id, true);
+  toast(on ? `Nur Fahnen: ${L.length} Szene(n)` : 'Alle Szenen', 1300);
+}
 function updCap() {
   const { x } = curInfo(); if (!x) return;
-  $('#lower').textContent = `#${x.c.nr} ${x.row.name}`;
+  const n = noteOf(x.c);
+  $('#lower').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<span>${esc(n)}</span>` : ''}`;
+  $('#lower').hidden = !ST.title; $('#cTitle').classList.toggle('on', ST.title);
   const fb = ST.fb[x.c.id] || {};
   $('#btnFlag').classList.toggle('on', !!fb.f); $('#btnNote').classList.toggle('on', !!fb.n);
 }
@@ -144,10 +181,10 @@ function tick() {
   const pl = v.paused; if ($('#cPlay').dataset.p !== String(pl)) { $('#cPlay').dataset.p = String(pl); $('#cPlay').innerHTML = pl ? '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z"/></svg>'; }
 }
 const MODES = [['through', 'Durchlaufen', '→'], ['pause', 'Nach Clip pausieren', '⏸'], ['loop', 'Clip wiederholen', '↻']];
-function updModeBtns() { const m = MODES.find((x) => x[0] === ST.mode) || MODES[0]; $('#cMode').textContent = m[2]; $('#cMode').title = m[1]; $('#cRate').textContent = (ST.rate === 0.5 ? '½' : ST.rate) + '×'; }
+function updModeBtns() { const m = MODES.find((x) => x[0] === ST.mode) || MODES[0]; $('#cMode').textContent = ST.onlyFl ? '⚑' + m[2] : m[2]; $('#cMode').classList.toggle('onl', ST.onlyFl); $('#cMode').title = m[1] + (ST.onlyFl ? ', nur Fahnen' : ''); $('#cRate').textContent = (ST.rate === 0.5 ? '½' : ST.rate) + '×'; }
 function menu(anchor, items) {
   const el = $('#menu'), r = anchor.getBoundingClientRect();
-  el.innerHTML = items.map((it, i) => `<button data-i="${i}" class="${it.on ? 'on' : ''}">${esc(it.label)}</button>`).join('');
+  el.innerHTML = items.map((it, i) => (it.sep ? '<hr>' : `<button data-i="${i}" class="${it.on ? 'on' : ''}">${esc(it.label)}</button>`)).join('');
   el.hidden = false; el.style.left = Math.max(8, Math.min(innerWidth - 220, r.right - 210)) + 'px'; el.style.top = 'auto'; el.style.bottom = (innerHeight - r.top + 6) + 'px';
   el.querySelectorAll('button').forEach((b) => (b.onclick = () => { el.hidden = true; items[+b.dataset.i].fn(); }));
   setTimeout(() => addEventListener('pointerdown', function off(e) { if (!el.contains(e.target)) { el.hidden = true; removeEventListener('pointerdown', off, true); } }, true), 0);
@@ -156,11 +193,20 @@ function wirePlayer() {
   const v = V();
   ['timeupdate', 'play', 'pause', 'loadedmetadata', 'seeked'].forEach((e) => v.addEventListener(e, tick));
   v.addEventListener('loadedmetadata', () => { v.playbackRate = ST.rate; });
-  v.addEventListener('ended', () => { if (ST.mode === 'loop') { v.currentTime = 0; v.play().catch(() => {}); } else if (ST.mode === 'through') step(1); });
+  v.addEventListener('ended', () => { if (ST.mode === 'loop') { v.currentTime = 0; v.play().catch(() => {}); } else if (ST.mode === 'through' || ST.onlyFl) step(1); });
   v.addEventListener('error', () => {
     const { x } = curInfo(); if (!x || blobUrl || !navigator.onLine) return;
     const alt = fileUrl(`pakete/${ST.pkg}/${x.c.file}`); if (v.src !== alt) { v.src = alt; v.load(); v.play().catch(() => {}); }
   });
+  // Zeilen: kurz tippen = abspielen, lange drücken = ganzen Text zeigen (bleibt auch beim Neuzeichnen aktiv)
+  { const tl = $('#tl'); let tm = null, long = false, x0 = 0, y0 = 0;
+    const cl = (e) => e.target.closest && e.target.closest('.clip');
+    tl.addEventListener('pointerdown', (e) => { const d = cl(e); if (!d) return; long = false; x0 = e.clientX; y0 = e.clientY; const cid = d.dataset.c; clearTimeout(tm); tm = setTimeout(() => { long = true; showClipInfo(cid); }, 520); });
+    tl.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) clearTimeout(tm); });
+    ['pointerup', 'pointercancel'].forEach((ev) => tl.addEventListener(ev, () => clearTimeout(tm)));
+    tl.addEventListener('scroll', () => clearTimeout(tm), { passive: true });
+    tl.addEventListener('contextmenu', (e) => { const d = cl(e); if (!d) return; e.preventDefault(); clearTimeout(tm); if (!long) { long = true; showClipInfo(d.dataset.c); } });
+    tl.addEventListener('click', (e) => { const d = cl(e); if (!d) return; if (long) { long = false; return; } selectClip(d.dataset.c, true); }); }
   $('#cPlay').onclick = () => (v.paused ? v.play().catch(() => {}) : v.pause());
   $('#cPrev').onclick = () => (v.currentTime > 1.5 ? (v.currentTime = 0) : step(-1));
   $('#cNext').onclick = () => step(1);
@@ -171,14 +217,29 @@ function wirePlayer() {
   const pr = $('#prog');
   const seek = (e) => { const r = pr.getBoundingClientRect(); if (v.duration) { v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; tick(); } };
   pr.addEventListener('pointerdown', (e) => { const was = !v.paused; v.pause(); pr.setPointerCapture(e.pointerId); seek(e); const mv = (ev) => seek(ev); const up = () => { pr.removeEventListener('pointermove', mv); pr.removeEventListener('pointerup', up); pr.removeEventListener('pointercancel', up); if (was) v.play().catch(() => {}); }; pr.addEventListener('pointermove', mv); pr.addEventListener('pointerup', up); pr.addEventListener('pointercancel', up); });
-  $('#cMode').onclick = (e) => menu(e.currentTarget, MODES.map(([k, l]) => ({ label: l, on: ST.mode === k, fn: () => { ST.mode = k; LS.set('hub-mode', k); updModeBtns(); toast(l, 1200); } })));
+  $('#cMode').onclick = (e) => menu(e.currentTarget, [...MODES.map(([k, l]) => ({ label: l, on: ST.mode === k, fn: () => { ST.mode = k; LS.set('hub-mode', k); updModeBtns(); toast(l, 1200); } })),
+    { sep: true }, { label: (ST.onlyFl ? '✓ ' : '') + 'Nur Fahnen abspielen', on: ST.onlyFl, fn: () => setOnlyFl(!ST.onlyFl) }]);
+  $('#cTitle').onclick = () => { ST.title = !ST.title; LS.set('hub-title', ST.title); updCap(); toast(ST.title ? 'Unterschrift an' : 'Unterschrift aus', 1000); };
+  $('#fullX').onclick = () => document.body.classList.remove('full');
   $('#cRate').onclick = (e) => menu(e.currentTarget, [0.5, 1, 2].map((r) => ({ label: `${r === 0.5 ? '½' : r}× Tempo`, on: ST.rate === r, fn: () => { ST.rate = r; LS.set('hub-rate', r); v.playbackRate = r; updModeBtns(); } })));
   $('#cFull').onclick = () => { document.body.classList.toggle('full'); };
   addEventListener('resize', () => { if (!$('#sPkg').hidden) renderTl(); });
 }
 
 // ---------------------------------------------------------------- Fahnen, Notizen, "gesehen" (gehen zurück an BÖVI)
-const fbName = () => (ST.me && ST.me.name ? ST.me.name.toLowerCase().replace(/[^a-z0-9äöüß._-]+/gi, '_') : 'co') + '.json';
+const legacyName = () => (ST.me && ST.me.name ? ST.me.name.toLowerCase().replace(/[^a-z0-9äöüß._-]+/gi, '_') : 'co') + '.json';
+const fbName = () => `g-${DEV}.json`;
+// Vom Analysten gelöschte Fahnen/Notizen auch hier entfernen
+async function checkDel(pk) {
+  if (!CFG.f || !navigator.onLine) return;
+  const j = await getJson(`${pk}/_entfernt.json`, CFG.f).catch(() => null); const D = j && j.del && j.del[DEV]; if (!D) return;
+  const fb = pk === ST.pkg ? ST.fb : LS.get('hub-fb:' + pk, {}); let ch = 0;
+  for (const [cid, t] of Object.entries(D)) if (fb[cid] && String(fb[cid].t || '') <= String(t)) { delete fb[cid]; ch++; }
+  if (!ch) return;
+  LS.set('hub-fb:' + pk, fb); LS.set('hub-fbdirty:' + pk, true);
+  if (pk === ST.pkg) { ST.fb = fb; renderTl(); updCap(); if (ST.onlyFl && !clipsAll().some((y) => fb[y.c.id] && fb[y.c.id].f)) { ST.onlyFl = false; updModeBtns(); } }
+  fbFlush(pk);
+}
 function setFb(cid, ch) {
   const o = { ...(ST.fb[cid] || {}), ...ch, t: new Date().toISOString() };
   if (!o.f && !o.n) delete ST.fb[cid]; else ST.fb[cid] = o;
@@ -191,31 +252,120 @@ async function fbFlush(pk = ST.pkg) {
   if (!navigator.onLine) { if (mine) sy.textContent = 'wird gesendet, sobald Netz da ist'; return; }
   try {
     if (!CFG.f) throw new Error('kein Rückmelde-Link');
-    const body = JSON.stringify({ v: 1, pkg: pk, by: ST.me || {}, at: new Date().toISOString(), seen: LS.get('hub-seenat:' + pk), flags: LS.get('hub-fb:' + pk, {}) });
+    const body = JSON.stringify({ v: 2, pkg: pk, by: meBy(), at: new Date().toISOString(), seen: LS.get('hub-seenat:' + pk), flags: LS.get('hub-fb:' + pk, {}) });
     const r = await fetch(api('put', { t: CFG.f, p: `${pk}/${fbName()}` }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body });
     if (r.status === 401) throw Object.assign(new Error('Passwort falsch'), { login: true });
     if (!r.ok) throw new Error('Fehler ' + r.status);
+    const leg = LS.get('hub-legacy:' + pk);
+    if (leg && leg !== fbName()) { const r2 = await fetch(api('put', { t: CFG.f, p: `${pk}/${leg}` }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 2, gone: true, flags: {} }) }).catch(() => null); if (r2 && r2.ok) LS.del('hub-legacy:' + pk); }
     LS.del('hub-fbdirty:' + pk); if (mine) { ST.fbDirty = false; if (Object.keys(ST.fb).length) { sy.textContent = '✓ beim Analysten'; sy.classList.add('ok'); } }
   } catch (e) { if (e.login) return needLogin(e.message); if (mine) sy.textContent = 'Senden später …'; setTimeout(() => fbFlush(pk), 15000); }
 }
 
 // ---------------------------------------------------------------- Aufs Gerät laden
-async function updOfflineBtn() { const s = await offlineSet(); $('#btnOffline').innerHTML = s.has(ST.pkg) ? '✓<span>Auf dem Gerät</span>' : '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Laden</span>'; }
-async function offlineToggle() {
-  const s = await offlineSet(), c = await caches.open(MEDIA), pk = ST.pkg;
-  if (s.has(pk)) { if (!confirm('Paket vom Gerät löschen? (Bleibt im Hub)')) return; for (const r of await c.keys()) if (r.url.includes(`/media/${pk}/`)) await c.delete(r); toast('Vom Gerät gelöscht'); return updOfflineBtn(); }
-  if (!navigator.onLine) return toast('Dafür braucht es Netz');
-  const L = clipsAll(); let i = 0;
+async function updOfflineBtn() { if (DL.pk === ST.pkg) return; const s = await offlineSet(); $('#btnOffline').innerHTML = s.has(ST.pkg) ? '✓<span>Auf dem Gerät</span>' : '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Laden</span>'; }
+const DL = { pk: null };
+async function downloadPkg(pk, prog) {
+  const man = pk === ST.pkg && ST.man ? ST.man : (await getJson(`pakete/${pk}/paket.json`)) || LS.get('hub-pkg:' + pk);
+  if (!man) throw new Error('Paket nicht gefunden'); LS.set('hub-pkg:' + pk, man);
+  const L = man.rows.flatMap((r) => r.clips), c = await caches.open(MEDIA), keep = new Set(L.map((x) => mKey(pk, x.file)));
+  DL.pk = pk; let i = 0;
   try {
-    for (const { c: cl } of L) {
-      i++; $('#btnOffline').innerHTML = `<span>${i}/${L.length}</span>`;
+    for (const cl of L) {
+      i++; if (prog) prog(i, L.length);
       if (await c.match(mKey(pk, cl.file))) continue;
       const r = await fetch(fileUrl(`pakete/${pk}/${cl.file}`)); if (!r.ok) throw new Error('Download fehlgeschlagen');
       await c.put(mKey(pk, cl.file), new Response(await r.blob(), { headers: { 'Content-Type': 'video/mp4' } }));
     }
-    toast('Paket ist jetzt auf dem Gerät'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  } catch (e) { toast('Laden: ' + e.message); }
+    for (const r of await c.keys()) if (r.url.includes(`/media/${pk}/`) && !keep.has(r.url)) await c.delete(r); // alte Fassungen weg
+    LS.set('hub-offv:' + pk, man.updated || true);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } finally { DL.pk = null; }
+}
+async function removePkg(pk) { const c = await caches.open(MEDIA); for (const r of await c.keys()) if (r.url.includes(`/media/${pk}/`)) await c.delete(r); LS.del('hub-offv:' + pk); }
+async function offlineToggle() {
+  const s = await offlineSet(), pk = ST.pkg; if (DL.pk) return toast('Es wird gerade schon geladen');
+  if (s.has(pk)) { if (!confirm('Paket vom Gerät löschen? (Bleibt im Hub)')) return; await removePkg(pk); toast('Vom Gerät gelöscht'); return updOfflineBtn(); }
+  if (!navigator.onLine) return toast('Dafür braucht es Netz');
+  try { await downloadPkg(pk, (i, n) => { if (ST.pkg === pk) $('#btnOffline').innerHTML = `<span>${i}/${n}</span>`; }); toast('Paket ist jetzt auf dem Gerät'); }
+  catch (e) { toast('Laden: ' + e.message); }
   updOfflineBtn();
+}
+// Einstellung: neue Pakete automatisch aufs Gerät laden
+async function autoLoad() {
+  if (!LS.get('hub-auto', false) || !navigator.onLine || DL.pk || autoLoad.run) return;
+  autoLoad.run = true;
+  try {
+    for (const p of (ST.idx && ST.idx.pakete) || []) {
+      if (LS.get('hub-offv:' + p.id) === p.updated || !navigator.onLine) continue;
+      try { await downloadPkg(p.id, (i, n) => { const el = $('#net'); if (el) el.textContent = `lädt ${p.name.slice(0, 18)} ${i}/${n}`; }); } catch {}
+    }
+  } finally { autoLoad.run = false; net(); renderList(); }
+}
+
+// ---------------------------------------------------------------- Einstellungen
+let setFrom = 'sList';
+async function openSettings() {
+  setFrom = !$('#sPkg').hidden ? 'sPkg' : 'sList'; if (setFrom === 'sPkg') V().pause();
+  show('sSet'); renderSettings();
+}
+function seg(id, opts, cur) { return `<div class="seg" data-s="${id}">${opts.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(cur) === String(v) ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`; }
+async function renderSettings() {
+  const me = ST.me || {}, light = document.documentElement.classList.contains('light');
+  let use = '';
+  try { const e = await navigator.storage.estimate(); use = (e.usage / 1048576 > 1024 ? (e.usage / 1073741824).toFixed(1) + ' GB' : Math.round(e.usage / 1048576) + ' MB'); } catch {}
+  const offl = await offlineSet();
+  $('#setBody').innerHTML = `
+    <h3>Ich</h3>
+    <div class="card"><label>Name<input id="sName" value="${esc(me.name || '')}" placeholder="z.B. Marvin" autocomplete="name"></label>
+      <label>Kürzel<input id="sKz" value="${esc(me.kz || '')}" placeholder="${esc(kzOf(me.name))}" maxlength="3" autocapitalize="characters"></label>
+      <p class="hint">Dein Name und Kürzel stehen beim Analysten an deinen Fahnen und Notizen.</p></div>
+    <h3>Ansicht</h3>
+    <div class="card"><div class="li"><span>Darstellung</span>${seg('theme', [['dunkel', 'Dunkel'], ['hell', 'Hell']], light ? 'hell' : 'dunkel')}</div>
+      <div class="li"><span>Zeilen</span>${seg('rows', [['normal', 'Normal'], ['gross', 'Groß']], LS.get('hub-rows', 'normal'))}</div>
+      <div class="li"><span>Unterschrift im Video</span>${seg('title', [['1', 'An'], ['0', 'Aus']], ST.title ? '1' : '0')}</div></div>
+    <h3>Wiedergabe</h3>
+    <div class="card"><div class="li"><span>Modus</span>${seg('mode', MODES.map(([k, l]) => [k, l.replace('Nach Clip pausieren', 'Pausieren').replace('Clip wiederholen', 'Wiederholen')]), ST.mode)}</div>
+      <div class="li"><span>Tempo</span>${seg('rate', [[0.5, '½×'], [1, '1×'], [2, '2×']], ST.rate)}</div></div>
+    <h3>Auf dem Gerät</h3>
+    <div class="card"><div class="li"><span>Neue Pakete automatisch laden</span>${seg('auto', [['1', 'An'], ['0', 'Aus']], LS.get('hub-auto', false) ? '1' : '0')}</div>
+      <div class="li"><span>Belegt</span><b>${offl.size} Paket(e)${use ? ' · ' + use : ''}</b></div>
+      <button class="wide danger" id="sClear"${offl.size ? '' : ' disabled'}>Alle Pakete vom Gerät löschen</button></div>
+    <h3>App</h3>
+    <div class="card"><div class="li"><span>Version</span><b>${APP_VER}</b></div>
+      <button class="wide" id="sUpd">Neueste Version holen</button>
+      <button class="wide danger" id="sOut">Abmelden</button></div>`;
+  const saveMe = () => {
+    const name = $('#sName').value.trim(), kz = $('#sKz').value.trim().toUpperCase().slice(0, 3);
+    if (!name) return; const old = JSON.stringify(ST.me || {});
+    ST.me = { name, ...(kz ? { kz } : {}) }; if (JSON.stringify(ST.me) === old) return;
+    LS.set('hub-me', ST.me); $('#sKz').placeholder = kzOf(name);
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith('hub-fb:') || k.startsWith('hub-seenat:'))) LS.set('hub-fbdirty:' + k.split(':')[1], true); }
+    clearTimeout(saveMe.t); saveMe.t = setTimeout(() => { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('hub-fbdirty:')) fbFlush(k.slice(12)); } }, 800);
+    toast('Gespeichert', 900);
+  };
+  $('#sName').onchange = saveMe; $('#sKz').onchange = saveMe;
+  document.querySelectorAll('#setBody .seg').forEach((sg) => sg.querySelectorAll('button').forEach((b) => (b.onclick = () => {
+    const v = b.dataset.v, k = sg.dataset.s;
+    sg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    if (k === 'theme') setTheme(v);
+    if (k === 'rows') { LS.set('hub-rows', v); applyRows(); }
+    if (k === 'title') { ST.title = v === '1'; LS.set('hub-title', ST.title); }
+    if (k === 'mode') { ST.mode = v; LS.set('hub-mode', v); updModeBtns(); }
+    if (k === 'rate') { ST.rate = +v; LS.set('hub-rate', ST.rate); V().playbackRate = ST.rate; updModeBtns(); }
+    if (k === 'auto') { LS.set('hub-auto', v === '1'); if (v === '1') autoLoad(); }
+  })));
+  $('#sClear').onclick = async () => { if (!confirm('Alle Pakete vom Gerät löschen? Im Hub bleiben sie.')) return; const c = await caches.open(MEDIA); for (const r of await c.keys()) await c.delete(r); for (const k of Object.keys(localStorage)) if (k.startsWith('hub-offv:')) localStorage.removeItem(k); toast('Gerät ist leer'); renderSettings(); };
+  $('#sUpd').onclick = async () => {
+    toast('Hole neueste Version …');
+    try { for (const r of (await navigator.serviceWorker.getRegistrations())) await r.unregister(); for (const k of await caches.keys()) if (k !== MEDIA) await caches.delete(k); } catch {}
+    setTimeout(() => location.reload(), 300);
+  };
+  $('#sOut').onclick = () => { if (!confirm('Abmelden?')) return; CFG.pw = ''; LS.set('hub-cfg2', CFG); needLogin(); };
+}
+function closeSettings() {
+  const n = $('#sName'); if (n && n.value.trim() && (!ST.me || n.value.trim() !== ST.me.name)) n.onchange();
+  if (setFrom === 'sPkg' && ST.man) { show('sPkg'); renderTl(); updCap(); updModeBtns(); } else loadList(true);
 }
 
 // ---------------------------------------------------------------- Start
@@ -233,7 +383,7 @@ async function doLogin() {
   CFG.pw = pw; $('#btnLogin').disabled = true;
   try {
     const idx = await getJson('index.json');
-    ST.me = { name }; LS.set('hub-me', ST.me); LS.set('hub-cfg2', CFG);
+    ST.me = { ...(ST.me && ST.me.name === name ? ST.me : {}), name }; LS.set('hub-me', ST.me); LS.set('hub-cfg2', CFG);
     ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx);
     $('#inPw').value = ''; loadList(true);
   } catch (e) { CFG.pw = ''; needLogin(e.message); }
@@ -243,9 +393,13 @@ async function boot() {
   wirePlayer();
   $('#btnLogin').onclick = () => doLogin();
   $('#inPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
-  $('#btnLogout').onclick = () => { if (!confirm('Abmelden?')) return; CFG.pw = ''; LS.set('hub-cfg2', CFG); needLogin(); };
+  $('#btnSet').onclick = openSettings; $('#btnSet2').onclick = openSettings; $('#btnSetBack').onclick = closeSettings;
+  $('#infoClose').onclick = () => ($('#infoDlg').hidden = true);
+  $('#infoDlg').onclick = (e) => { if (e.target.id === 'infoDlg') $('#infoDlg').hidden = true; };
+  // gelöschte Fahnen vom Analysten regelmäßig abholen, solange ein Paket offen ist
+  setInterval(() => { if (ST.pkg && !$('#sPkg').hidden && navigator.onLine) checkDel(ST.pkg); }, 30000);
   $('#btnReload').onclick = () => loadList();
-  $('#btnTheme').onclick = toggleTheme; $('#btnTheme2').onclick = toggleTheme;
+  $('#btnTheme').onclick = toggleTheme;
   $('#btnBack').onclick = () => { V().pause(); fbFlush(); loadList(true); };
   $('#btnFlag').onclick = () => { if (ST.cur) setFb(ST.cur, { f: !(ST.fb[ST.cur] && ST.fb[ST.cur].f) }); };
   $('#btnNote').onclick = () => { if (!ST.cur) return; $('#noteTxt').value = (ST.fb[ST.cur] && ST.fb[ST.cur].n) || ''; $('#noteDlg').hidden = false; setTimeout(() => $('#noteTxt').focus(), 50); };
