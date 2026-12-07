@@ -33,9 +33,11 @@ async function getJson(p, tok = CFG.r) {
   return r.json();
 }
 const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
+// Videos kommen direkt aus der MSV Cloud: Paket-Link (base) oder bei älteren Paketen ein Link pro Clip
+const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.4';
+const APP_VER = '1.5';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -162,7 +164,8 @@ async function selectClip(cid, play) {
   const b = await cachedBlob(ST.pkg, x.c.file); if (b) src = blobUrl = URL.createObjectURL(b);
   if (!src) {
     if (!navigator.onLine) { v.removeAttribute('src'); v.load(); msg.textContent = 'Offline: dieses Paket ist nicht aufs Gerät geladen.'; msg.hidden = false; return; }
-    src = x.c.url || fileUrl(`pakete/${ST.pkg}/${x.c.file}`);
+    src = clipSrc(ST.man, x.c);
+    if (!src) { v.removeAttribute('src'); v.load(); msg.textContent = 'Dieses Paket bitte in BÖVI einmal neu hochladen.'; msg.hidden = false; return; }
   }
   if (ST.cur !== cid) return;
   v.src = src; v.load(); v.playbackRate = ST.rate;
@@ -234,7 +237,7 @@ function wirePlayer() {
   v.addEventListener('ended', () => { if (ST.mode === 'loop') { v.currentTime = 0; v.play().catch(() => {}); } else if (ST.mode === 'through' || ST.onlyFl) step(1); });
   v.addEventListener('error', () => {
     const { x } = curInfo(); if (!x || blobUrl || !navigator.onLine) return;
-    const alt = fileUrl(`pakete/${ST.pkg}/${x.c.file}`); if (v.src !== alt) { v.src = alt; v.load(); v.play().catch(() => {}); }
+    const msg = $('#vmsg'); msg.textContent = 'Video lädt nicht. Internet prüfen und Szene nochmal antippen.'; msg.hidden = false;
   });
   // Zeilen: kurz tippen = abspielen, lange drücken = ganzen Text zeigen (bleibt auch beim Neuzeichnen aktiv)
   { const tl = $('#tl'); let tm = null, long = false, x0 = 0, y0 = 0;
@@ -323,7 +326,11 @@ async function downloadPkg(pk, prog) {
     for (const cl of L) {
       i++; if (prog) prog(i, L.length);
       if (await c.match(mKey(pk, cl.file))) continue;
-      const r = await fetch(fileUrl(`pakete/${pk}/${cl.file}`)); if (!r.ok) throw new Error('Download fehlgeschlagen');
+      // direkt aus der MSV Cloud; nur falls der Browser das nicht erlaubt (CORS), über den Vermittler
+      let r = null; const direct = clipSrc(man, cl);
+      if (direct) r = await fetch(direct).catch(() => null);
+      if (!r || !r.ok) r = await fetch(fileUrl(`pakete/${pk}/${cl.file}`));
+      if (!r.ok) throw new Error('Download fehlgeschlagen');
       await c.put(mKey(pk, cl.file), new Response(await r.blob(), { headers: { 'Content-Type': 'video/mp4' } }));
     }
     for (const r of await c.keys()) if (r.url.includes(`/media/${pk}/`) && !keep.has(r.url)) await c.delete(r); // alte Fassungen weg
