@@ -37,12 +37,18 @@ const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.5';
+const APP_VER = '1.6';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
 const ST = { fold: LS.get('hub-fold', '*'), re: {}, me: LS.get('hub-me'), idx: LS.get('hub-idx'), pkg: null, man: null, cur: null, fb: {}, fbDirty: false, seen: LS.get('hub-seen', {}), q: '', filt: 'all',
-  mode: LS.get('hub-mode', 'through'), rate: LS.get('hub-rate', 1), title: LS.get('hub-title', true), onlyFl: false };
+  mode: LS.get('hub-mode', 'through'), rate: LS.get('hub-rate', 1), title: LS.get('hub-title', true), only: '', mb: {}, open: {} };
+// „Vielleicht“: nur auf diesem Gerät, geht nicht an den Analysten
+const isF = (cid) => !!(ST.fb[cid] && ST.fb[cid].f), isM = (cid) => !!ST.mb[cid];
+// Filter beim Abspielen: '' alle, 'f' nur Fahnen, 'fm' Fahnen und Vielleicht, 'm' nur Vielleicht
+const ONLY = [['', 'Alle Szenen'], ['f', 'Nur Fahnen'], ['fm', 'Fahnen und Vielleicht'], ['m', 'Nur Vielleicht']];
+const hit = (cid) => (ST.only === 'f' ? isF(cid) : ST.only === 'm' ? isM(cid) : ST.only === 'fm' ? isF(cid) || isM(cid) : true);
+const layout = () => LS.get('hub-layout', 'unten');
 const meBy = () => ({ name: (ST.me && ST.me.name) || 'Co-Trainer', kz: (ST.me && ST.me.kz) || kzOf(ST.me && ST.me.name), dev: DEV });
 const devTyp = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : 'Browser';
 // Beim Analysten in der Trainer-Liste melden (wer, welches Gerät, wann zuletzt)
@@ -104,7 +110,8 @@ async function cachedBlob(pkg, f) { try { const c = await caches.open(MEDIA); co
 
 // ---------------------------------------------------------------- Paket öffnen
 async function openPkg(id) {
-  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.re = LS.get('hub-re:' + id, {}); ST.cur = null; ST.onlyFl = false;
+  ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.re = LS.get('hub-re:' + id, {}); ST.cur = null; ST.only = '';
+  ST.mb = LS.get('hub-mb:' + id, {}); ST.open = LS.get('hub-open:' + id, {});
   show('sPkg'); $('#pName').textContent = ST.man ? ST.man.name : '…'; $('#sync').textContent = '';
   renderTl();
   if (navigator.onLine) {
@@ -132,23 +139,45 @@ async function openPkg(id) {
   renderTl(); updOfflineBtn(); updModeBtns();
   const all = clipsAll(); if (all[0]) selectClip(all[0].c.id, false);
 }
-const clipsAll = () => (ST.man ? ST.man.rows.flatMap((row, ri) => row.clips.map((c) => ({ row, ri, c }))) : []);
-const clipLabel = (c) => { const n = String(c.name || '').trim(); return n && n !== String(c.nr) ? (/^\d+\s*\|/.test(n) ? n : `${c.nr} | ${n}`) : String(c.nr); };
+// jede Szene: durchgehende Nummer im ganzen Paket (g) und Nummer in ihrer Reihe (nr)
+const clipsAll = () => { if (!ST.man) return []; let g = 0; return ST.man.rows.flatMap((row, ri) => row.clips.map((c) => ({ row, ri, c, g: c.g || ++g }))); };
+const gOf = (cid) => { const x = clipsAll().find((y) => y.c.id === cid); return x ? x.g : ''; };
+const clipLabel = (c) => { const n = noteOf(c); return `[${c.nr}]${n ? ' ' + n : ''}`; };
+const marks = (cid) => `${isF(cid) ? '<b class="fl">⚑</b>' : ''}${isM(cid) ? '<b class="mb">⚐</b>' : ''}${ST.fb[cid] && ST.fb[cid].n ? '<b class="nt">●</b>' : ''}${unread(cid) ? '<b class="re">↩</b>' : ''}`;
 
 // ---------------------------------------------------------------- Organiser-Zeilen
 function renderTl() {
+  const L = layout() === 'links';
+  $('#sPkg').classList.toggle('lay-l', L); $('#side').hidden = !L; $('#tl').hidden = L;
+  if (L) return renderSide();
   const el = $('#tl'); if (!ST.man) { el.innerHTML = '<div class="empty">Lade …</div>'; return; }
+  let g = 0;
   const total = clipsAll().reduce((x, y) => x + (y.c.dur || 0), 0) || 1;
   const pxs = Math.max(14, Math.min(60, (innerWidth * 1.6) / Math.max(30, total / Math.max(1, ST.man.rows.length)))); // Pixel pro Sekunde
   el.innerHTML = ST.man.rows.map((row, ri) => {
     const isCur = row.clips.some((c) => c.id === ST.cur);
     return `<div class="orow${isCur ? ' cur' : ''}" style="--gc:${esc(row.color || '#9aa4b2')}"><div class="rn">${ri + 1}</div><div class="rname">${esc(row.name)}</div><div class="clips">${row.clips.map((c) => {
-      const fb = ST.fb[c.id] || {}, w = Math.max(44, Math.round((c.dur || 3) * pxs));
-      const off = ST.onlyFl && !fb.f;
-      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}" data-c="${esc(c.id)}" style="width:${w}px">${c.id === ST.cur ? '▶' : ''}${fb.f ? '<b class="fl">⚑</b>' : ''}${fb.n ? '<b class="nt">●</b>' : ''}${unread(c.id) ? '<b class="re">↩</b>' : ''}<span>${esc(clipLabel(c))}</span></div>`;
+      const w = Math.max(54, Math.round((c.dur || 3) * pxs)), gn = c.g || ++g;
+      const off = !hit(c.id);
+      return `<div class="clip${c.slide ? ' slide' : ''}${c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}" data-c="${esc(c.id)}" style="width:${w}px"><em class="gn">${gn}</em>${c.id === ST.cur ? '▶' : ''}${marks(c.id)}<span>${esc(clipLabel(c))}</span></div>`;
     }).join('')}</div></div>`;
   }).join('');
   const cur = el.querySelector('.clip.cur'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+// Szenenliste links (wie im Sportscode Hub): Reihen zum Auf- und Zuklappen, darunter die Szenen
+function renderSide() {
+  const el = $('#side'); if (!ST.man) { el.innerHTML = '<div class="empty">Lade …</div>'; return; }
+  const all = clipsAll();
+  el.innerHTML = ST.man.rows.map((row, ri) => {
+    const mine = all.filter((x) => x.ri === ri), isCur = mine.some((x) => x.c.id === ST.cur);
+    const open = ST.open[row.id] != null ? ST.open[row.id] : isCur;
+    const nf = mine.filter((x) => isF(x.c.id)).length, nm = mine.filter((x) => isM(x.c.id)).length;
+    return `<div class="sg${isCur ? ' cur' : ''}" style="--gc:${esc(row.color || '#9aa4b2')}"><button class="sh" data-row="${esc(row.id)}"><i class="tw">${open ? '▾' : '▸'}</i><i class="sw"></i><b>${esc(row.name)}</b><small>${mine.length}${nf ? ` · <em class="fl">⚑${nf}</em>` : ''}${nm ? ` · <em class="mb">⚐${nm}</em>` : ''}</small></button>${open ? mine.map((x) => {
+      const n = noteOf(x.c), off = !hit(x.c.id);
+      return `<div class="si${x.c.id === ST.cur ? ' cur' : ''}${off ? ' off' : ''}${x.c.slide ? ' slide' : ''}" data-c="${esc(x.c.id)}"><em class="gn">${x.g}</em><span class="st">${x.c.id === ST.cur ? '▶ ' : ''}[${esc(x.c.nr)}] ${esc(n || row.name)}</span>${marks(x.c.id)}</div>`;
+    }).join('') : ''}</div>`;
+  }).join('');
+  const cur = el.querySelector('.si.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
 }
 
 // ---------------------------------------------------------------- Abspielen
@@ -157,6 +186,7 @@ let blobUrl = null;
 function curInfo() { const all = clipsAll(), i = all.findIndex((x) => x.c.id === ST.cur); return { all, i, x: all[i] }; }
 async function selectClip(cid, play) {
   ST.cur = cid; const { x } = curInfo(); if (!x) return;
+  zoomReset();
   renderTl(); updCap();
   const v = V(), msg = $('#vmsg'); msg.hidden = true;
   if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
@@ -173,14 +203,14 @@ async function selectClip(cid, play) {
 }
 function step(d, play = true) {
   const { all, i } = curInfo(); let j = i + d;
-  if (ST.onlyFl) while (all[j] && !(ST.fb[all[j].c.id] && ST.fb[all[j].c.id].f)) j += d;
-  const n = all[j]; if (n) selectClip(n.c.id, play); else if (ST.onlyFl && d > 0 && play) toast('Letzte Szene mit Fahne', 1400);
+  if (ST.only) while (all[j] && !hit(all[j].c.id)) j += d;
+  const n = all[j]; if (n) selectClip(n.c.id, play); else if (ST.only && d > 0 && play) toast('Letzte markierte Szene', 1400);
 }
-const noteOf = (c) => { const n = String(c.name || '').trim().replace(/^\d+\s*\|\s*/, ''); return n && n !== String(c.nr) ? n : ''; };
+const noteOf = (c) => { const n = String(c.name || '').trim().replace(/^\d+\s*(\|\s*)?/, ''); return n && n !== String(c.nr) ? n : ''; };
 function showClipInfo(cid) {
   const x = clipsAll().find((y) => y.c.id === cid); if (!x) return;
   const fb = ST.fb[cid] || {}, n = noteOf(x.c);
-  $('#infoBody').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<p>${esc(n)}</p>` : '<p class="dim">Keine Notiz vom Analysten</p>'}${fb.f || fb.n ? `<div class="mine">${fb.f ? '<span class="fl">⚑ Deine Fahne</span>' : ''}${fb.n ? `<p>${esc(fb.n)}</p>` : ''}</div>` : ''}${thread(cid).map((r) => `<div class="msg${r.me ? ' me' : ''}"><span>${esc(r.n)}</span><small>${r.me ? 'Du' : esc(r.by || 'Analyst')} · ${esc(fmtDate(r.t))}</small></div>`).join('')}`;
+  $('#infoBody').innerHTML = `<b>Szene ${x.g} · [${esc(x.c.nr)}] ${esc(x.row.name)}</b>${n ? `<p>${esc(n)}</p>` : '<p class="dim">Keine Notiz vom Analysten</p>'}${isM(cid) ? '<p class="mbl">⚐ Vielleicht (nur für dich)</p>' : ''}${fb.f || fb.n ? `<div class="mine">${fb.f ? '<span class="fl">⚑ Deine Fahne</span>' : ''}${fb.n ? `<p>${esc(fb.n)}</p>` : ''}</div>` : ''}${thread(cid).map((r) => `<div class="msg${r.me ? ' me' : ''}"><span>${esc(r.n)}</span><small>${r.me ? 'Du' : esc(r.by || 'Analyst')} · ${esc(fmtDate(r.t))}</small></div>`).join('')}`;
   if (unread(cid)) { markRead(cid); renderTl(); }
   $('#infoPlay').onclick = () => { $('#infoDlg').hidden = true; selectClip(cid, true); };
   $('#infoDlg').hidden = false;
@@ -200,29 +230,42 @@ function sendReply() {
   const f = ST.fb[ST.cur] || {}; setFb(ST.cur, { r: [...(f.r || []), { n, t: new Date().toISOString() }] });
   $('#repTxt').value = ''; renderThread(ST.cur);
 }
-function setOnlyFl(on) {
-  const L = clipsAll().filter((y) => ST.fb[y.c.id] && ST.fb[y.c.id].f);
-  if (on && !L.length) return toast('Noch keine Szene mit Fahne');
-  ST.onlyFl = on; updModeBtns(); renderTl();
-  if (on && !(ST.fb[ST.cur] && ST.fb[ST.cur].f)) selectClip(L[0].c.id, true);
-  toast(on ? `Nur Fahnen: ${L.length} Szene(n)` : 'Alle Szenen', 1300);
+function setOnly(k) {
+  const was = ST.only; ST.only = k;
+  const L = clipsAll().filter((y) => hit(y.c.id));
+  if (k && !L.length) { ST.only = was; return toast(k === 'm' ? 'Noch keine Szene mit Vielleicht' : 'Noch keine markierte Szene'); }
+  updModeBtns(); renderTl();
+  if (k && !hit(ST.cur)) selectClip(L[0].c.id, true);
+  toast(k ? `${ONLY.find((o) => o[0] === k)[1]}: ${L.length} Szene(n)` : 'Alle Szenen', 1300);
+}
+function setMaybe(cid) {
+  if (ST.mb[cid]) delete ST.mb[cid]; else ST.mb[cid] = true;
+  LS.set('hub-mb:' + ST.pkg, ST.mb); renderTl(); updCap();
+  if (ST.only && !clipsAll().some((y) => hit(y.c.id))) { ST.only = ''; updModeBtns(); renderTl(); }
 }
 function updCap() {
   const { x } = curInfo(); if (!x) return;
   const n = noteOf(x.c);
-  $('#lower').innerHTML = `<b>#${esc(x.c.nr)} ${esc(x.row.name)}</b>${n ? `<span>${esc(n)}</span>` : ''}`;
+  $('#lower').innerHTML = `<b>${x.g} · ${esc(x.row.name)} [${esc(x.c.nr)}]</b>${n ? `<span>${esc(n)}</span>` : ''}`;
   $('#lower').hidden = !ST.title; $('#cTitle').classList.toggle('on', ST.title);
   const fb = ST.fb[x.c.id] || {};
-  $('#btnFlag').classList.toggle('on', !!fb.f); $('#btnNote').classList.toggle('on', !!fb.n);
+  $('#btnFlag').classList.toggle('on', !!fb.f); $('#btnNote').classList.toggle('on', !!fb.n); $('#btnMaybe').classList.toggle('on', isM(x.c.id));
 }
+// orange Leiste: läuft mit jedem Bild des Bildschirms mit (Safari meldet die Zeit sonst nur 4-mal pro Sekunde)
+let rafOn = false, lastTxt = 0;
+function bar() {
+  const v = V(), d = v.duration || 0, t = v.currentTime || 0, p = d ? Math.min(1, t / d) : 0, w = $('#prog').clientWidth;
+  $('#progI').style.transform = `scaleX(${p})`; $('#progK').style.transform = `translateX(${(p * w).toFixed(1)}px)`;
+  const now = performance.now(); if (now - lastTxt > 90 || v.paused) { lastTxt = now; $('#time').textContent = `${fmtC(t)} / ${fmtC(d)}`; }
+}
+function loop() { bar(); if (!V().paused && !V().ended) requestAnimationFrame(loop); else rafOn = false; }
 function tick() {
-  const v = V(), d = v.duration || 0, t = v.currentTime || 0, p = d ? Math.min(1, t / d) : 0;
-  $('#progI').style.width = p * 100 + '%'; $('#progK').style.left = p * 100 + '%';
-  $('#time').textContent = `${fmtC(t)} / ${fmtC(d)}`;
+  const v = V();
+  bar(); if (!v.paused && !rafOn) { rafOn = true; requestAnimationFrame(loop); }
   const pl = v.paused; if ($('#cPlay').dataset.p !== String(pl)) { $('#cPlay').dataset.p = String(pl); $('#cPlay').innerHTML = pl ? '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z"/></svg>'; }
 }
 const MODES = [['through', 'Durchlaufen', '→'], ['pause', 'Nach Clip pausieren', '⏸'], ['loop', 'Clip wiederholen', '↻']];
-function updModeBtns() { const m = MODES.find((x) => x[0] === ST.mode) || MODES[0]; $('#cMode').textContent = ST.onlyFl ? '⚑' + m[2] : m[2]; $('#cMode').classList.toggle('onl', ST.onlyFl); $('#cMode').title = m[1] + (ST.onlyFl ? ', nur Fahnen' : ''); $('#cRate').textContent = (ST.rate === 0.5 ? '½' : ST.rate) + '×'; }
+function updModeBtns() { const m = MODES.find((x) => x[0] === ST.mode) || MODES[0]; const pre = { f: '⚑', fm: '⚑⚐', m: '⚐' }[ST.only] || ''; $('#cMode').textContent = pre + m[2]; $('#cMode').classList.toggle('onl', !!ST.only); $('#cMode').title = m[1] + (ST.only ? ', ' + ONLY.find((o) => o[0] === ST.only)[1] : ''); $('#cRate').textContent = (ST.rate === 0.5 ? '½' : ST.rate) + '×'; }
 function menu(anchor, items) {
   const el = $('#menu'), r = anchor.getBoundingClientRect();
   el.innerHTML = items.map((it, i) => (it.sep ? '<hr>' : `<button data-i="${i}" class="${it.on ? 'on' : ''}">${esc(it.label)}</button>`)).join('');
@@ -234,37 +277,94 @@ function wirePlayer() {
   const v = V();
   ['timeupdate', 'play', 'pause', 'loadedmetadata', 'seeked'].forEach((e) => v.addEventListener(e, tick));
   v.addEventListener('loadedmetadata', () => { v.playbackRate = ST.rate; });
-  v.addEventListener('ended', () => { if (ST.mode === 'loop') { v.currentTime = 0; v.play().catch(() => {}); } else if (ST.mode === 'through' || ST.onlyFl) step(1); });
+  v.addEventListener('ended', () => { if (ST.mode === 'loop') { v.currentTime = 0; v.play().catch(() => {}); } else if (ST.mode === 'through' || ST.only) step(1); });
   v.addEventListener('error', () => {
     const { x } = curInfo(); if (!x || blobUrl || !navigator.onLine) return;
     const msg = $('#vmsg'); msg.textContent = 'Video lädt nicht. Internet prüfen und Szene nochmal antippen.'; msg.hidden = false;
   });
   // Zeilen: kurz tippen = abspielen, lange drücken = ganzen Text zeigen (bleibt auch beim Neuzeichnen aktiv)
-  { const tl = $('#tl'); let tm = null, long = false, x0 = 0, y0 = 0;
-    const cl = (e) => e.target.closest && e.target.closest('.clip');
+  for (const tl of [$('#tl'), $('#side')]) { let tm = null, long = false, x0 = 0, y0 = 0;
+    const cl = (e) => e.target.closest && e.target.closest('[data-c]');
     tl.addEventListener('pointerdown', (e) => { const d = cl(e); if (!d) return; long = false; x0 = e.clientX; y0 = e.clientY; const cid = d.dataset.c; clearTimeout(tm); tm = setTimeout(() => { long = true; showClipInfo(cid); }, 520); });
     tl.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 10) clearTimeout(tm); });
     ['pointerup', 'pointercancel'].forEach((ev) => tl.addEventListener(ev, () => clearTimeout(tm)));
     tl.addEventListener('scroll', () => clearTimeout(tm), { passive: true });
     tl.addEventListener('contextmenu', (e) => { const d = cl(e); if (!d) return; e.preventDefault(); clearTimeout(tm); if (!long) { long = true; showClipInfo(d.dataset.c); } });
-    tl.addEventListener('click', (e) => { const d = cl(e); if (!d) return; if (long) { long = false; return; } selectClip(d.dataset.c, true); }); }
+    tl.addEventListener('click', (e) => {
+      const h = e.target.closest && e.target.closest('[data-row]');
+      if (h) { const id = h.dataset.row, isCur = ST.man.rows.find((r) => r.id === id).clips.some((c) => c.id === ST.cur); ST.open[id] = !(ST.open[id] != null ? ST.open[id] : isCur); LS.set('hub-open:' + ST.pkg, ST.open); return renderTl(); }
+      const d = cl(e); if (!d) return; if (long) { long = false; return; } selectClip(d.dataset.c, true); }); }
   $('#cPlay').onclick = () => (v.paused ? v.play().catch(() => {}) : v.pause());
   $('#cPrev').onclick = () => (v.currentTime > 1.5 ? (v.currentTime = 0) : step(-1));
   $('#cNext').onclick = () => step(1);
   $('#cBack').onclick = () => (v.currentTime = Math.max(0, v.currentTime - 5));
   $('#cFwd').onclick = () => (v.currentTime = Math.min(v.duration || 0, v.currentTime + 5));
-  $('#stage').onclick = (e) => { if (e.target === v) v.paused ? v.play().catch(() => {}) : v.pause(); };
+  $('#stage').onclick = (e) => { if (e.target === v && !ZM.moved) v.paused ? v.play().catch(() => {}) : v.pause(); ZM.moved = false; };
+  wireZoom();
   // orange Leiste ziehen (nur innerhalb des Clips)
   const pr = $('#prog');
-  const seek = (e) => { const r = pr.getBoundingClientRect(); if (v.duration) { v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; tick(); } };
+  const seek = (e) => { const r = pr.getBoundingClientRect(); if (v.duration) { v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; bar(); } };
   pr.addEventListener('pointerdown', (e) => { const was = !v.paused; v.pause(); pr.setPointerCapture(e.pointerId); seek(e); const mv = (ev) => seek(ev); const up = () => { pr.removeEventListener('pointermove', mv); pr.removeEventListener('pointerup', up); pr.removeEventListener('pointercancel', up); if (was) v.play().catch(() => {}); }; pr.addEventListener('pointermove', mv); pr.addEventListener('pointerup', up); pr.addEventListener('pointercancel', up); });
   $('#cMode').onclick = (e) => menu(e.currentTarget, [...MODES.map(([k, l]) => ({ label: l, on: ST.mode === k, fn: () => { ST.mode = k; LS.set('hub-mode', k); updModeBtns(); toast(l, 1200); } })),
-    { sep: true }, { label: (ST.onlyFl ? '✓ ' : '') + 'Nur Fahnen abspielen', on: ST.onlyFl, fn: () => setOnlyFl(!ST.onlyFl) }]);
+    { sep: true }, ...ONLY.map(([k, l]) => ({ label: (ST.only === k ? '✓ ' : '') + l, on: ST.only === k, fn: () => setOnly(k) }))]);
   $('#cTitle').onclick = () => { ST.title = !ST.title; LS.set('hub-title', ST.title); updCap(); toast(ST.title ? 'Unterschrift an' : 'Unterschrift aus', 1000); };
   $('#fullX').onclick = () => document.body.classList.remove('full');
   $('#cRate').onclick = (e) => menu(e.currentTarget, [0.5, 1, 2].map((r) => ({ label: `${r === 0.5 ? '½' : r}× Tempo`, on: ST.rate === r, fn: () => { ST.rate = r; LS.set('hub-rate', r); v.playbackRate = r; updModeBtns(); } })));
   $('#cFull').onclick = () => { document.body.classList.toggle('full'); };
-  addEventListener('resize', () => { if (!$('#sPkg').hidden) renderTl(); });
+  addEventListener('resize', () => { if (!$('#sPkg').hidden) { renderTl(); zoomApply(); bar(); } });
+}
+
+// ---------------------------------------------------------------- Zoomen im Video (zwei Finger, Trackpad), springt bei der nächsten Szene zurück
+const ZM = { s: 1, x: 0, y: 0, moved: false };
+function zoomApply() {
+  const st = $('#stage'), v = V(), w = st.clientWidth, h = st.clientHeight;
+  ZM.s = Math.max(1, Math.min(5, ZM.s));
+  const mx = (w * (ZM.s - 1)) / 2, my = (h * (ZM.s - 1)) / 2;
+  ZM.x = Math.max(-mx, Math.min(mx, ZM.x)); ZM.y = Math.max(-my, Math.min(my, ZM.y));
+  if (ZM.s < 1.02) { ZM.s = 1; ZM.x = ZM.y = 0; }
+  v.style.transform = ZM.s === 1 ? '' : `translate(${ZM.x}px, ${ZM.y}px) scale(${ZM.s})`;
+  const b = $('#zoomB'); b.hidden = ZM.s === 1; b.textContent = ZM.s.toFixed(1).replace('.', ',') + '× ✕';
+}
+function zoomReset() { ZM.s = 1; ZM.x = ZM.y = 0; zoomApply(); }
+// Zoom um einen Punkt (px relativ zur Bühnenmitte)
+function zoomAt(ns, cx, cy) { const k = Math.max(1, Math.min(5, ns)) / ZM.s; ZM.x = cx - (cx - ZM.x) * k; ZM.y = cy - (cy - ZM.y) * k; ZM.s *= k; zoomApply(); }
+function wireZoom() {
+  const st = $('#stage'), P = new Map(); let pinch = null, pan = null, lastTap = 0;
+  const rel = (e) => { const r = st.getBoundingClientRect(); return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
+  st.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    P.set(e.pointerId, rel(e)); try { st.setPointerCapture(e.pointerId); } catch {}
+    if (P.size === 2) { const [a, b] = [...P.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s: ZM.s, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, x: ZM.x, y: ZM.y }; pan = null; ZM.moved = true; }
+    else if (P.size === 1) { pan = { p: rel(e), x: ZM.x, y: ZM.y }; }
+  });
+  st.addEventListener('pointermove', (e) => {
+    if (!P.has(e.pointerId)) return; P.set(e.pointerId, rel(e));
+    if (pinch && P.size >= 2) {
+      const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+      const ns = Math.max(1, Math.min(5, (pinch.s * d) / pinch.d)), k = ns / pinch.s;
+      ZM.s = ns; ZM.x = cx - (pinch.cx - pinch.x) * k; ZM.y = cy - (pinch.cy - pinch.y) * k; zoomApply();
+    } else if (pan && ZM.s > 1) {
+      const p = rel(e), dx = p[0] - pan.p[0], dy = p[1] - pan.p[1];
+      if (Math.abs(dx) + Math.abs(dy) > 6) ZM.moved = true;
+      ZM.x = pan.x + dx; ZM.y = pan.y + dy; zoomApply();
+    }
+  });
+  const up = (e) => {
+    P.delete(e.pointerId);
+    if (P.size < 2) pinch = null;
+    if (P.size === 1) { const [p] = [...P.values()]; pan = { p, x: ZM.x, y: ZM.y }; } else if (!P.size) pan = null;
+    // Doppeltipp: zurück auf normal
+    if (e.type === 'pointerup' && !P.size && !ZM.moved) { const t = Date.now(); if (t - lastTap < 300 && ZM.s > 1) { zoomReset(); ZM.moved = true; setTimeout(() => (ZM.moved = false), 350); } lastTap = t; }
+  };
+  st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+  // Trackpad am Mac: zwei Finger zusammen/auseinander (kommt als Mausrad mit Strg), zwei Finger schieben = verschieben
+  st.addEventListener('wheel', (e) => {
+    if (e.ctrlKey) { e.preventDefault(); const [cx, cy] = rel(e); zoomAt(ZM.s * Math.exp(-e.deltaY * 0.01), cx, cy); }
+    else if (ZM.s > 1) { e.preventDefault(); ZM.x -= e.deltaX; ZM.y -= e.deltaY; zoomApply(); }
+  }, { passive: false });
+  // Safari: eigene Zwei-Finger-Geste nicht als Seiten-Zoom
+  ['gesturestart', 'gesturechange'].forEach((g) => st.addEventListener(g, (e) => e.preventDefault()));
+  $('#zoomB').onclick = (e) => { e.stopPropagation(); zoomReset(); };
 }
 
 // ---------------------------------------------------------------- Fahnen, Notizen, "gesehen" (gehen zurück an BÖVI)
@@ -289,7 +389,7 @@ async function checkDel(pk) {
   for (const [cid, t] of Object.entries(D)) if (fb[cid] && String(fb[cid].t || '') <= String(t)) { delete fb[cid]; ch++; }
   if (!ch) return;
   LS.set('hub-fb:' + pk, fb); LS.set('hub-fbdirty:' + pk, true);
-  if (pk === ST.pkg) { ST.fb = fb; renderTl(); updCap(); if (ST.onlyFl && !clipsAll().some((y) => fb[y.c.id] && fb[y.c.id].f)) { ST.onlyFl = false; updModeBtns(); } }
+  if (pk === ST.pkg) { ST.fb = fb; if (ST.only && !clipsAll().some((y) => hit(y.c.id))) { ST.only = ''; updModeBtns(); } renderTl(); updCap(); }
   fbFlush(pk);
 }
 function setFb(cid, ch) {
@@ -378,6 +478,7 @@ async function renderSettings() {
       <p class="hint">Dein Name und Kürzel stehen beim Analysten an deinen Fahnen und Notizen.</p></div>
     <h3>Ansicht</h3>
     <div class="card"><div class="li"><span>Darstellung</span>${seg('theme', [['dunkel', 'Dunkel'], ['hell', 'Hell']], light ? 'hell' : 'dunkel')}</div>
+      <div class="li"><span>Szenenliste</span>${seg('layout', [['unten', 'Unten'], ['links', 'Links']], layout())}</div>
       <div class="li"><span>Zeilen</span>${seg('rows', [['normal', 'Normal'], ['gross', 'Groß']], LS.get('hub-rows', 'normal'))}</div>
       <div class="li"><span>Unterschrift im Video</span>${seg('title', [['1', 'An'], ['0', 'Aus']], ST.title ? '1' : '0')}</div></div>
     <h3>Wiedergabe</h3>
@@ -406,6 +507,7 @@ async function renderSettings() {
     sg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
     if (k === 'theme') setTheme(v);
     if (k === 'rows') { LS.set('hub-rows', v); applyRows(); }
+    if (k === 'layout') LS.set('hub-layout', v);
     if (k === 'title') { ST.title = v === '1'; LS.set('hub-title', ST.title); }
     if (k === 'mode') { ST.mode = v; LS.set('hub-mode', v); updModeBtns(); }
     if (k === 'rate') { ST.rate = +v; LS.set('hub-rate', ST.rate); V().playbackRate = ST.rate; updModeBtns(); }
@@ -459,6 +561,7 @@ async function boot() {
   $('#btnBack').onclick = () => { V().pause(); fbFlush(); loadList(true); };
   $('#btnFlag').onclick = () => { if (ST.cur) setFb(ST.cur, { f: !(ST.fb[ST.cur] && ST.fb[ST.cur].f) }); };
   $('#btnNote').onclick = () => { if (ST.cur) openNote(ST.cur); };
+  $('#btnMaybe').onclick = () => { if (ST.cur) setMaybe(ST.cur); };
   $('#repSend').onclick = sendReply; $('#repTxt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendReply(); } });
   $('#noteCan').onclick = () => ($('#noteDlg').hidden = true);
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };

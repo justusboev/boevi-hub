@@ -56,8 +56,12 @@
     <button class="tb lbl" id="btnOffline" title="Aufs Gerät laden"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Laden</span></button>
     <button class="tb" id="btnSet2" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
+  <div class="main" id="main">
+  <div class="side" id="side" hidden></div>
+  <div class="vcol">
   <div class="stage" id="stage">
     <video id="vid" playsinline webkit-playsinline preload="auto"></video>
+    <button class="zoomb" id="zoomB" hidden title="Zoom zurücksetzen"></button>
     <div class="lower" id="lower"></div>
     <div class="vmsg" id="vmsg" hidden></div>
     <button class="fullx" id="fullX" title="Vollbild beenden"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -77,9 +81,12 @@
       <button id="cMode" class="tx" title="Wiedergabe-Modus">↻</button>
       <button id="cRate" class="tx" title="Tempo">1×</button>
       <button id="btnFlag" class="tx flag" title="Fahne"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg></button>
+      <button id="btnMaybe" class="tx maybe" title="Vielleicht (nur für dich)"><svg viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg><i>?</i></button>
       <button id="btnNote" class="tx note" title="Notiz"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg></button>
       <button id="cFull" class="tx" title="Vollbild"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
+  </div>
+  </div>
   </div>
   <div class="tl" id="tl"></div>
 </section>
