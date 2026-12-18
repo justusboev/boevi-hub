@@ -37,7 +37,7 @@ const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.7';
+const APP_VER = '1.8';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -68,39 +68,113 @@ addEventListener('online', () => { net(); fbFlush(); }); addEventListener('offli
 async function loadList(quiet) {
   show('sList'); net(); renderList();
   if (!navigator.onLine) return;
-  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); renderList(); autoLoad(); }
+  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); await loadOrd(); renderList(); autoLoad(); }
   catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
+// Pakete in Ordnern (auch Ordner in Ordnern). Verschieben/Umbenennen in der App wird in _ordnung.json im Rückmelde-Ordner gespeichert
+// (dort darf die App schreiben); BÖVI am Mac liest dieselbe Datei. Zuletzt benutzte Ordner stehen oben.
+ST.ord = LS.get('hub-ord', { pk: {}, order: {}, extra: [] }); ST.dir = LS.get('hub-dir', ''); ST.psort = LS.get('hub-psort', 'neu');
+const folOf = (p) => (ST.ord.pk && ST.ord.pk[p.id] !== undefined ? ST.ord.pk[p.id] : p.folder || '');
+async function loadOrd() { if (!CFG.f || !navigator.onLine) return; try { const o = await getJson('_ordnung.json', CFG.f); ST.ord = { pk: {}, order: {}, extra: [], ...(o || {}) }; LS.set('hub-ord', ST.ord); } catch {} }
+async function saveOrd(op) {
+  await loadOrd(); op(ST.ord); ST.ord.t = new Date().toISOString(); LS.set('hub-ord', ST.ord);
+  try { const r = await fetch(api('put', { t: CFG.f, p: '_ordnung.json' }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body: JSON.stringify(ST.ord) }); if (!r.ok) throw new Error(); }
+  catch { toast('Konnte nicht gespeichert werden (offline?)'); }
+  renderList();
+}
+function allFolders(L) {
+  const last = {};
+  const touch = (f, t) => { if (!f) return; const parts = f.split('/'); for (let i = 1; i <= parts.length; i++) { const k = parts.slice(0, i).join('/'); if (last[k] == null || String(t || '') > last[k]) last[k] = String(t || ''); } };
+  for (const p of L) touch(folOf(p), p.updated);
+  for (const [f, t] of Object.entries(ST.ord.order || {})) touch(f, t);
+  for (const f of ST.ord.extra || []) touch(f, '');
+  return last;
+}
+const pkSort = (a, b) => (ST.psort === 'name' ? String(a.name).localeCompare(String(b.name), 'de', { numeric: true }) : ST.psort === 'datum' ? String(b.name).localeCompare(String(a.name), 'de', { numeric: true }) : String(b.updated || '').localeCompare(String(a.updated || '')));
 async function renderList() {
-  if (ST.view && ST.view !== 'pk') { renderArcBar(); return ST.view === 'xml' ? renderXml() : renderArc(); }
+  if (ST.view && ST.view !== 'pk') { renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
   const el = $('#pkgList');
-  let L = ((ST.idx && ST.idx.pakete) || []).slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'de', { numeric: true }));
+  let L = ((ST.idx && ST.idx.pakete) || []).slice();
   const offl = await offlineSet();
   const nowIso = new Date().toISOString();
   L = L.filter((p) => !p.from || p.from <= nowIso); // „sichtbar ab“ vom Analysten
-  const folders = [...new Set(L.map((p) => p.folder || '').filter(Boolean))].sort();
-  const fc = $('#folders'); fc.hidden = !folders.length;
-  if (ST.fold && ST.fold !== '*' && ST.fold !== '' && !folders.includes(ST.fold)) ST.fold = '*';
-  fc.innerHTML = folders.length ? [['*', 'Alle Ordner'], ...folders.map((f) => [f, f]), ...(L.some((p) => !p.folder) ? [['', 'Ohne Ordner']] : [])].map(([v, l]) => `<button data-o="${esc(v)}" class="${(ST.fold || '*') === v ? 'on' : ''}">${v && v !== '*' ? '▸ ' : ''}${esc(l)}</button>`).join('') : '';
-  fc.querySelectorAll('button').forEach((b) => (b.onclick = () => { ST.fold = b.dataset.o; LS.set('hub-fold', ST.fold); renderList(); }));
-  if (ST.fold !== undefined && ST.fold !== '*') L = L.filter((p) => (p.folder || '') === ST.fold);
-  const q = ST.q.trim().toLowerCase();
-  if (q) L = L.filter((p) => String(p.name).toLowerCase().includes(q));
+  const last = allFolders(L);
+  if (ST.dir && last[ST.dir] == null) ST.dir = '';
+  const q = ST.q.trim().toLowerCase(), flat = !!q || ST.filt !== 'all';
+  // Leiste: Pfad, neuer Ordner, Sortierung
+  const fc = $('#folders'); fc.hidden = false;
+  const crumbs = ST.dir ? ST.dir.split('/') : [];
+  fc.innerHTML = `<button data-d="" class="${ST.dir ? '' : 'on'}">Alle</button>${crumbs.map((c, i) => `<span class="sep">›</span><button data-d="${esc(crumbs.slice(0, i + 1).join('/'))}" class="${i === crumbs.length - 1 ? 'on' : ''}">${esc(c)}</button>`).join('')}
+    <span class="grow"></span><button id="newDir" title="Neuer Ordner hier">＋ Ordner</button><select id="pSort"><option value="neu">Zuletzt hinzugefügt</option><option value="datum">Datum (Name)</option><option value="name">Name A–Z</option></select>`;
+  fc.querySelector('#pSort').value = ST.psort;
+  fc.querySelector('#pSort').onchange = (e) => { ST.psort = e.target.value; LS.set('hub-psort', ST.psort); renderList(); };
+  fc.querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => { ST.dir = b.dataset.d; LS.set('hub-dir', ST.dir); renderList(); }));
+  fc.querySelector('#newDir').onclick = () => newFolder(ST.dir);
+  if (q) L = L.filter((p) => String(p.name).toLowerCase().includes(q) || folOf(p).toLowerCase().includes(q));
   if (ST.filt === 'new') L = L.filter((p) => ST.seen[p.id] !== p.updated);
   if (ST.filt === 'offl') L = L.filter((p) => offl.has(p.id));
   if (ST.filt === 'flag') L = L.filter((p) => Object.keys(LS.get('hub-fb:' + p.id, {})).length);
-  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : 'Noch keine Pakete im Hub.'}</div>`; return; }
-  const grp = folders.length && (ST.fold || '*') === '*' && !q;
-  if (grp) { const ord = (p) => (p.folder ? folders.indexOf(p.folder) : 999); L.sort((a, b) => ord(a) - ord(b)); }
-  let lastF = null;
-  el.innerHTML = L.map((p) => {
-    const head = grp && (p.folder || '') !== lastF ? `<div class="fhead">${esc((lastF = p.folder || '') || 'Ohne Ordner')}</div>` : '';
-    const nf = Object.keys(LS.get('hub-fb:' + p.id, {})).length;
-    return head + `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
-      <span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.clips || 0} Clips · ${fmt(p.dur)} · ${esc(fmtDate(p.updated))}</span>
-      <span class="tags">${offl.has(p.id) ? '<span class="tag offl">auf dem Gerät</span>' : ''}${nf ? `<span class="tag fl">⚑ ${nf}</span>` : ''}</span></span></button>`;
-  }).join('');
+  let dirs = [];
+  if (!flat) {
+    const pre = ST.dir ? ST.dir + '/' : '';
+    dirs = Object.keys(last).filter((f) => f.startsWith(pre) && f !== ST.dir && !f.slice(pre.length).includes('/')).sort((x, y) => (last[y] || '').localeCompare(last[x] || '') || x.localeCompare(y, 'de'));
+    L = L.filter((p) => folOf(p) === ST.dir);
+  }
+  L.sort(pkSort);
+  if (!L.length && !dirs.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : ST.dir ? 'Dieser Ordner ist leer.' : 'Noch keine Pakete im Hub.'}</div>`; return; }
+  const cnt = (f) => ((ST.idx && ST.idx.pakete) || []).filter((p) => folOf(p) === f || folOf(p).startsWith(f + '/')).length;
+  el.innerHTML = dirs.map((f) => `<div class="fd" data-f="${esc(f)}"><button class="fdo"><span class="fic">▸</span><b>${esc(f.split('/').pop())}</b><span class="meta">${cnt(f)} Paket${cnt(f) === 1 ? '' : 'e'}</span></button><button class="more" data-fm="${esc(f)}">…</button></div>`).join('') +
+    L.map((p) => {
+      const nf = Object.keys(LS.get('hub-fb:' + p.id, {})).length;
+      return `<div class="pkw"><button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
+      <span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.clips || 0} Clips · ${fmt(p.dur)} · ${esc(fmtDate(p.updated))}${flat && folOf(p) ? ' · ▸ ' + esc(folOf(p)) : ''}</span>
+      <span class="tags">${offl.has(p.id) ? '<span class="tag offl">auf dem Gerät</span>' : ''}${nf ? `<span class="tag fl">⚑ ${nf}</span>` : ''}</span></span></button><button class="more" data-pm="${esc(p.id)}">…</button></div>`;
+    }).join('');
   el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
+  el.querySelectorAll('.fdo').forEach((b) => (b.onclick = () => { ST.dir = b.parentElement.dataset.f; LS.set('hub-dir', ST.dir); renderList(); }));
+  el.querySelectorAll('[data-fm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const f = b.dataset.fm; menuBelow(b, [{ label: 'Umbenennen', fn: () => renameFolder(f) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${f.split('/').pop()}“ verschieben nach`, (d) => moveFolder(f, d), f) }, { label: 'Neuer Ordner darin', fn: () => newFolder(f) }]); }));
+  el.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.pm, pk = ((ST.idx && ST.idx.pakete) || []).find((x) => x.id === id); menuBelow(b, [{ label: 'Verschieben nach …', fn: () => pickFolder(`„${pk ? pk.name : ''}“ verschieben nach`, (d) => saveOrd((o) => { o.pk[id] = d; if (d) o.order[d] = new Date().toISOString(); })) }]); }));
+}
+// Menü unter dem Knopf (in Listen oben ist sonst kein Platz)
+function menuBelow(anchor, items) {
+  menu(anchor, items);
+  const el = $('#menu'), r = anchor.getBoundingClientRect();
+  if (r.top < innerHeight / 2) { el.style.bottom = 'auto'; el.style.top = (r.bottom + 6) + 'px'; }
+}
+const cleanName = (s) => String(s || '').replace(/\//g, '-').trim().slice(0, 60);
+function newFolder(parent) {
+  const n = cleanName(prompt('Name des neuen Ordners')); if (!n) return;
+  const f = parent ? `${parent}/${n}` : n;
+  saveOrd((o) => { o.extra = [...new Set([...(o.extra || []), f])]; o.order[f] = new Date().toISOString(); });
+}
+function remapFolder(o, from, to) {
+  const re = (f) => (f === from ? to : f && f.startsWith(from + '/') ? to + f.slice(from.length) : f);
+  for (const p of (ST.idx && ST.idx.pakete) || []) { const cur = o.pk[p.id] !== undefined ? o.pk[p.id] : p.folder || ''; const nf = re(cur); if (nf !== cur) o.pk[p.id] = nf; }
+  o.extra = [...new Set((o.extra || []).map(re).concat([to]))];
+  const ord = {}; for (const [k, v] of Object.entries(o.order || {})) ord[re(k)] = v; ord[to] = new Date().toISOString(); o.order = ord;
+}
+function renameFolder(f) {
+  const n = cleanName(prompt('Neuer Name', f.split('/').pop())); if (!n || n === f.split('/').pop()) return;
+  const to = f.includes('/') ? f.slice(0, f.lastIndexOf('/') + 1) + n : n;
+  if (ST.dir === f || ST.dir.startsWith(f + '/')) { ST.dir = to + ST.dir.slice(f.length); LS.set('hub-dir', ST.dir); }
+  saveOrd((o) => remapFolder(o, f, to));
+}
+function moveFolder(f, dest) {
+  if (dest === f || dest.startsWith(f + '/')) return toast('Ein Ordner kann nicht in sich selbst');
+  const to = (dest ? dest + '/' : '') + f.split('/').pop();
+  if (to === f) return;
+  saveOrd((o) => remapFolder(o, f, to));
+}
+function pickFolder(title, cb, self) {
+  const last = allFolders((ST.idx && ST.idx.pakete) || []);
+  const list = ['', ...Object.keys(last).filter((f) => !self || (f !== self && !f.startsWith(self + '/'))).sort((x, y) => x.localeCompare(y, 'de'))];
+  $('#pickTitle').textContent = title;
+  $('#pickList').innerHTML = list.map((f) => `<button data-f="${esc(f)}" style="padding-left:${12 + (f ? f.split('/').length - 1 : 0) * 18}px">${f ? '▸ ' + esc(f.split('/').pop()) : 'Oberste Ebene (kein Ordner)'}</button>`).join('');
+  const D = $('#pickDlg'); D.hidden = false;
+  const close = () => { D.hidden = true; };
+  $('#pickList').querySelectorAll('button').forEach((b) => (b.onclick = () => { close(); cb(b.dataset.f); }));
+  $('#pickCan').onclick = close;
+  $('#pickNew').onclick = () => { const n = cleanName(prompt('Name des neuen Ordners (oberste Ebene)')); if (!n) return; close(); cb(n); };
 }
 
 // ---------------------------------------------------------------- Archiv und XML (aus dem Upload-Manager, Inhaltsverzeichnis archiv.json)
@@ -117,7 +191,8 @@ function setView(v) {
   ST.view = v; LS.set('hub-view', v);
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
   $('#chips').hidden = v !== 'pk'; $('#arcBar').hidden = v === 'pk'; if (v !== 'pk') $('#folders').hidden = true;
-  $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'xml' ? 'Spiel suchen …' : 'Im Archiv suchen …';
+  $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'xml' || v === 'game' ? 'Spiel suchen …' : 'Im Archiv suchen …';
+  if (v === 'game' && !ST.idx) loadList(true);
   if (v === 'pk') return renderList();
   if (!ST.arc) loadArc(); else { renderView(); loadArc(true); }
 }
@@ -126,12 +201,17 @@ function arcItems() {
   if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
   return L;
 }
-function renderView() { if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else renderArc(); }
+function renderView() { if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
 function renderArcBar() {
   const L = arcItems(), F = ST.af;
   const opt = (k, label, vals) => `<select data-af="${k}"><option value="">${label}</option>${[...new Set(vals.filter(Boolean))].sort((a, b) => String(b).localeCompare(String(a), 'de', { numeric: true })).map((v) => `<option ${F[k] === v ? 'selected' : ''} value="${esc(v)}">${esc(k === 't' ? ARC_SHARE[v] || v : v)}</option>`).join('')}</select>`;
-  $('#arcBar').innerHTML = opt('s', 'Alle Saisons', L.map((x) => x.saison)) + opt('g', 'Alle Gegner', L.map((x) => x.gegner)) + (ST.view === 'arc' ? opt('a', 'Alle Arten', L.map((x) => x.art)) + opt('t', 'Teilen mit: alle', L.map((x) => x.teilenMit)) : '');
-  $('#arcBar').querySelectorAll('select').forEach((s) => (s.onchange = () => { ST.af[s.dataset.af] = s.value; LS.set('hub-af', ST.af); renderView(); }));
+  if (ST.view === 'game' && ST.game) { $('#arcBar').innerHTML = ''; return; }
+  $('#arcBar').innerHTML = opt('s', 'Alle Saisons', ST.view === 'game' ? gameList().map((g) => g.saison) : L.map((x) => x.saison)) + (ST.view === 'game' ? '' : opt('g', 'Alle Gegner', L.map((x) => x.gegner))) + (ST.view === 'arc' ? opt('a', 'Alle Arten', L.map((x) => x.art)) + opt('t', 'Teilen mit: alle', L.map((x) => x.teilenMit)) : '')
+    + (ST.view === 'arc' ? `<select id="aSort">${ARC_SORT.map(([k, l]) => `<option value="${k}" ${ST.asort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '')
+    + (ST.view === 'xml' ? '<button class="upx" id="xUp">＋ XML hochladen</button>' : '');
+  $('#arcBar').querySelectorAll('select[data-af]').forEach((s) => (s.onchange = () => { ST.af[s.dataset.af] = s.value; LS.set('hub-af', ST.af); renderView(); }));
+  const so = $('#aSort'); if (so) so.onchange = () => { ST.asort = so.value; LS.set('hub-asort', ST.asort); renderView(); };
+  const up = $('#xUp'); if (up) up.onclick = () => $('#xmlIn').click();
 }
 function arcFiltered() {
   const F = ST.af, q = ST.q.trim().toLowerCase();
@@ -139,27 +219,45 @@ function arcFiltered() {
     && (!q || [x.name, x.gegner, x.spiel, x.art, x.worum, x.ergebnis].join(' ').toLowerCase().includes(q)));
 }
 const arcUrl = (x, f) => fileUrl(`${x.dir}/${f}`);
+// Sortieren wie im Finder: Standard „zuletzt hinzugefügt“, sonst nach Spiel, Art, Gegner (mit Überschriften), Name, Datum, Größe
+const ARC_SORT = [['neu', 'Zuletzt hinzugefügt'], ['spiel', 'Nach Spiel'], ['art', 'Nach Art'], ['gegner', 'Nach Gegner'], ['datum', 'Nach Datum'], ['name', 'Name A–Z'], ['groesse', 'Größe']];
+ST.asort = LS.get('hub-asort', 'neu');
+const ymdOf = (x) => { const d = /(\d{2})\.(\d{2})\.(\d{4})/.exec(x.datum || ''); return d ? d[3] + d[2] + d[1] : ''; };
+function arcCard(x) {
+  const open = ST.open['a:' + x.id];
+  return `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
+      <span class="meta">${esc(x.datum || '')}${x.teilenMit ? ' · ' + esc(ARC_SHARE[x.teilenMit] || x.teilenMit) : ''} · ${mb(x.bytes || 0)}</span></button>
+      ${open ? `<div class="ab">${x.worum ? `<p class="wo">${esc(x.worum)}</p>` : ''}<p class="dim">${x.spiel ? esc(x.spiel) + ' · ' : ''}Hochgeladen ${esc(fmtDate(x.hochgeladen))}${x.von ? ' von ' + esc(x.von) : ''}</p>
+        <div class="files">${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)}</small></a>`).join('')}
+        ${(x.pakete || []).filter((k) => pkgById(k.id)).map((k) => `<button class="pkl" data-open="${esc(k.id)}"><span>▶ ${esc(k.name)}</span><small>${k.kind === 'video' ? 'Gesamtvideo' : 'Paket ansehen'}</small></button>`).join('')}</div></div>` : ''}</div>`;
+}
+const pkgById = (id) => ((ST.idx && ST.idx.pakete) || []).find((p) => p.id === id);
+function wireArc(el, rerender) {
+  el.querySelectorAll('.arc .ah').forEach((b) => (b.onclick = () => { const id = b.parentElement.dataset.a; ST.open['a:' + id] = !ST.open['a:' + id]; rerender(); }));
+  el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openPkg(b.dataset.open)));
+}
 function renderArc() {
-  const el = $('#pkgList'), L = arcFiltered().sort((a, b) => String(b.saison).localeCompare(String(a.saison)) || String(b.spiel).localeCompare(String(a.spiel), 'de', { numeric: true }) || String(a.art).localeCompare(String(b.art)));
+  const el = $('#pkgList'), S = ST.asort;
+  const key = { neu: (x) => x.hochgeladen || '', spiel: (x) => (x.saison || '') + '|' + (x.spiel || ''), art: (x) => x.art || '', gegner: (x) => x.gegner || '', datum: ymdOf, name: (x) => x.name || '', groesse: (x) => x.bytes || 0 }[S] || ((x) => x.hochgeladen || '');
+  const desc = ['neu', 'spiel', 'datum', 'groesse'].includes(S);
+  const L = arcFiltered().sort((a, b) => { const ka = key(a), kb = key(b); const c = typeof ka === 'number' ? ka - kb : String(ka).localeCompare(String(kb), 'de', { numeric: true }); return (desc ? -c : c) || String(b.hochgeladen || '').localeCompare(String(a.hochgeladen || '')); });
   if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch nichts im Archiv. Hochgeladen wird über den Upload-Manager in BÖVI.'}</div>`; return; }
-  let lastS = null, lastG = null;
+  const head = { spiel: (x) => `${x.spiel || 'Ohne Spiel'}${x.ergebnis ? ` <span>${esc(x.ergebnis)}</span>` : ''}`, art: (x) => esc(x.art || 'Ohne Art'), gegner: (x) => esc(x.gegner || 'Ohne Gegner') }[S];
+  let lastS = null, lastH = null;
   el.innerHTML = L.map((x) => {
     let h = '';
-    if (x.saison !== lastS) { lastS = x.saison; lastG = null; h += `<div class="fhead">Saison ${esc(x.saison || '–')}</div>`; }
-    if (x.spiel !== lastG) { lastG = x.spiel; h += `<div class="ghead">${esc(x.spiel || 'Ohne Spiel')}${x.ergebnis ? ` <span>${esc(x.ergebnis)}</span>` : ''}</div>`; }
-    const open = ST.open['a:' + x.id];
-    return h + `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
-      <span class="meta">${esc(x.datum || '')}${x.teilenMit ? ' · ' + esc(ARC_SHARE[x.teilenMit] || x.teilenMit) : ''} · ${mb(x.bytes || 0)}</span></button>
-      ${open ? `<div class="ab">${x.worum ? `<p class="wo">${esc(x.worum)}</p>` : ''}<p class="dim">Hochgeladen ${esc(fmtDate(x.hochgeladen))}${x.von ? ' von ' + esc(x.von) : ''}</p>
-        <div class="files">${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)}</small></a>`).join('')}</div></div>` : ''}</div>`;
+    if (S === 'spiel' && x.saison !== lastS) { lastS = x.saison; lastH = null; h += `<div class="fhead">Saison ${esc(x.saison || '–')}</div>`; }
+    if (head) { const t = head(x); if (t !== lastH) { lastH = t; h += `<div class="ghead">${t}</div>`; } }
+    return h + arcCard(x);
   }).join('');
-  el.querySelectorAll('.arc .ah').forEach((b) => (b.onclick = () => { const id = b.parentElement.dataset.a; ST.open['a:' + id] = !ST.open['a:' + id]; renderArc(); }));
+  wireArc(el, renderArc);
 }
 function renderXml() {
   const el = $('#pkgList'), L = arcFiltered().sort((a, b) => String(b.spiel).localeCompare(String(a.spiel), 'de', { numeric: true }));
   for (const id of [...ST.xsel]) if (!L.some((x) => x.id === id)) ST.xsel.delete(id);
-  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiel-XML im Archiv.'}</div>`; return; }
-  el.innerHTML = `<div class="xbar"><label><input type="checkbox" id="xAll" ${ST.xsel.size === L.length ? 'checked' : ''}> Alle markieren</label><span class="grow"></span>
+  if (!L.length) { const pend = xmlPending(); el.innerHTML = (pend.length ? `<div class="xpend"><b>Wartet auf Einsortieren</b>${pend.map((x) => `<div>${esc(x.name)}</div>`).join('')}</div>` : '') + `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiel-XML im Archiv. Mit „＋ XML hochladen“ kannst du eigene oder alte dazunehmen.'}</div>`; return; }
+  const pend = xmlPending();
+  el.innerHTML = (pend.length ? `<div class="xpend"><b>Wartet auf Einsortieren</b><span class="dim"> · BÖVI am Mac sortiert sie ins richtige Spiel ein</span>${pend.map((x) => `<div>${esc(x.name)}</div>`).join('')}</div>` : '') + `<div class="xbar"><label><input type="checkbox" id="xAll" ${ST.xsel.size === L.length ? 'checked' : ''}> Alle markieren</label><span class="grow"></span>
       <button class="big" id="xSel" ${ST.xsel.size ? '' : 'disabled'}>Markierte laden${ST.xsel.size ? ` (${ST.xsel.size})` : ''}</button><button class="big" id="xAllDl">Alle laden (${L.length})</button></div>` +
     L.map((x) => `<label class="xr"><input type="checkbox" data-x="${esc(x.id)}" ${ST.xsel.has(x.id) ? 'checked' : ''}><b>${esc(x.name)}</b><span class="meta">${esc(x.datum || '')}${x.ergebnis ? ' · ' + esc(x.ergebnis) : ''}</span></label>`).join('');
   el.querySelectorAll('[data-x]').forEach((c) => (c.onchange = () => { if (c.checked) ST.xsel.add(c.dataset.x); else ST.xsel.delete(c.dataset.x); renderXml(); }));
@@ -183,6 +281,82 @@ async function xmlDownload(list) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
   toast(out.length === 1 ? 'XML geladen' : `${out.length} XML als ZIP geladen`);
 }
+// XML hochladen: die App darf nur in den Rückmelde-Ordner schreiben, also in den „Eingang“. BÖVI am Mac sortiert sie ein.
+function xmlPending() {
+  const have = new Set(((ST.arc && ST.arc.items) || []).flatMap((x) => [x.name, ...(x.files || []).map((f) => f.name.replace(/\.xml$/i, ''))]));
+  const P = LS.get('hub-xml-pend', []).filter((x) => !have.has(x.name.replace(/\.xml$/i, '')) && Date.now() - x.t < 30 * 86400000);
+  LS.set('hub-xml-pend', P); return P;
+}
+async function xmlUpload(files) {
+  if (!CFG.f) return toast('Hochladen geht erst, wenn der Analyst den Hub eingerichtet hat');
+  let n = 0;
+  for (const f of files) {
+    if (!/\.xml$/i.test(f.name)) { toast('Nur XML-Dateien: ' + f.name); continue; }
+    if (f.size > 8 * 1048576) { toast('Zu groß: ' + f.name); continue; }
+    const xml = await f.text();
+    if (!/<ALL_INSTANCES>|<instance>/i.test(xml)) { toast('Keine Sportscode-XML: ' + f.name); continue; }
+    const body = JSON.stringify({ v: 1, name: f.name, xml, by: meBy().name, dev: DEV, at: new Date().toISOString() });
+    try {
+      const r = await fetch(api('put', { t: CFG.f, p: `_eingang/x-${Date.now().toString(36)}-${DEV}-${n}.json` }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body });
+      if (!r.ok) throw new Error('Fehler ' + r.status);
+      LS.set('hub-xml-pend', [...LS.get('hub-xml-pend', []), { name: f.name, t: Date.now() }]); n++;
+    } catch (e) { toast(`${f.name}: ${e.message}`); }
+  }
+  if (n) toast(`${n} XML hochgeladen. BÖVI am Mac sortiert sie ein.`, 4000);
+  renderView();
+}
+
+// ---------------------------------------------------------------- Spiel: alles zu einem Spiel an einem Ort (XML, Pakete, Archiv)
+function keyOfName(name) {
+  const n = String(name || '');
+  const m = /(\d{4})-?(\d{2})-?(\d{2})_((?:[A-Za-z0-9]{1,6}_){0,3})([A-Za-z0-9ÄÖÜäöü]{2,8})-([A-Za-z0-9ÄÖÜäöü]{2,8})/.exec(n);
+  if (m) return { spiel: `${m[1]}${m[2]}${m[3]} ${m[5]}-${m[6]}`, y: +m[1], mo: +m[2], d: m[3] };
+  const o = /(\d{4})-(\d{2})-(\d{2})_(.+?)(?:_FullLength.*|_Komplett.*|_KOMPLETT.*)?$/.exec(n);
+  if (o && +o[2] >= 1 && +o[2] <= 12) return { spiel: `${o[1]}${o[2]}${o[3]} ${o[4].replace(/_+/g, ' ').trim()}`, y: +o[1], mo: +o[2], d: o[3] };
+  return null;
+}
+const seasonOf = (y, mo) => { if (!y) return ''; const s = mo >= 7 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}`; };
+function gameList() {
+  const G = new Map();
+  const get = (spiel, saison) => { if (!spiel) return null; let g = G.get(spiel); if (!g) { const y = +spiel.slice(0, 4), mo = +spiel.slice(4, 6); G.set(spiel, (g = { spiel, saison: saison || seasonOf(y, mo), xml: [], arc: [], pk: [], ergebnis: '', gegner: '', datum: '' })); } if (saison && !g.saison) g.saison = saison; return g; };
+  for (const x of (ST.arc && ST.arc.items) || []) {
+    const g = get(x.spiel, x.saison); if (!g) continue;
+    (x.typ === 'spiel-xml' ? g.xml : g.arc).push(x);
+    if (x.ergebnis && !g.ergebnis) g.ergebnis = x.ergebnis; if (x.gegner && !g.gegner) g.gegner = x.gegner; if (x.datum && !g.datum) g.datum = x.datum;
+  }
+  for (const p of (ST.idx && ST.idx.pakete) || []) {
+    const k = p.spiel ? { spiel: p.spiel } : keyOfName(p.name); if (!k) continue;
+    const g = get(k.spiel, p.saison); if (g) g.pk.push(p);
+  }
+  return [...G.values()];
+}
+function renderGames() {
+  const el = $('#pkgList');
+  if (ST.game) return renderGame(ST.game);
+  const F = ST.af, q = ST.q.trim().toLowerCase();
+  const L = gameList().filter((g) => (!F.s || g.saison === F.s) && (!q || [g.spiel, g.gegner, g.ergebnis].join(' ').toLowerCase().includes(q))).sort((a, b) => b.spiel.localeCompare(a.spiel, 'de', { numeric: true }));
+  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiele. Sie entstehen aus dem Archiv und den Paketen.'}</div>`; return; }
+  let lastS = null;
+  el.innerHTML = L.map((g) => {
+    const h = g.saison !== lastS ? `<div class="fhead">Saison ${esc((lastS = g.saison) || '–')}</div>` : '';
+    return h + `<button class="game" data-g="${esc(g.spiel)}"><b>${esc(g.spiel)}</b><span class="meta">${g.ergebnis ? esc(g.ergebnis) + ' · ' : ''}${g.xml.length} XML · ${g.pk.length} Paket${g.pk.length === 1 ? '' : 'e'} · ${g.arc.length} im Archiv</span></button>`;
+  }).join('');
+  el.querySelectorAll('.game').forEach((b) => (b.onclick = () => { ST.game = b.dataset.g; renderView(); $('#pkgList').scrollTop = 0; }));
+}
+function renderGame(key) {
+  const el = $('#pkgList'), g = gameList().find((x) => x.spiel === key);
+  if (!g) { ST.game = null; return renderGames(); }
+  const sec = (t, inner) => `<div class="gsec"><div class="ghead">${t}</div>${inner}</div>`;
+  const xml = g.xml.length ? g.xml.sort((a, b) => String(b.hochgeladen).localeCompare(String(a.hochgeladen))).map(arcCard).join('') : '<div class="dim gnone">Keine XML</div>';
+  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span></button>`).join('') : '<div class="dim gnone">Keine Pakete</div>';
+  const arc = g.arc.length ? g.arc.sort((a, b) => String(a.art).localeCompare(String(b.art))).map(arcCard).join('') : '<div class="dim gnone">Nichts im Archiv</div>';
+  el.innerHTML = `<div class="ghero"><button class="back2" id="gBack">‹ Alle Spiele</button><h2>${esc(g.spiel)}</h2><div class="meta">${[g.datum, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`
+    + sec('Pakete zum Ansehen', `<div class="ggrid">${pk}</div>`) + sec('XML', `<div class="ggrid">${xml}</div>`) + sec('Archiv', `<div class="ggrid">${arc}</div>`);
+  $('#gBack').onclick = () => { ST.game = null; renderView(); };
+  el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
+  wireArc(el, () => renderGame(key));
+}
+
 // ZIP ohne Kompression (XML sind klein), Dateinamen in UTF-8
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC_T[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -669,7 +843,8 @@ async function boot() {
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
   $('#q').oninput = (e) => { ST.q = e.target.value; renderView(); };
-  document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
+  document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') ST.game = null; setView(b.dataset.v); }));
+  $('#xmlIn').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) xmlUpload(fs); };
   document.querySelectorAll('#chips button').forEach((b) => (b.onclick = () => { ST.filt = b.dataset.f; document.querySelectorAll('#chips button').forEach((x) => x.classList.toggle('on', x === b)); renderList(); }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(() => $('#splash').classList.add('out'), 700);

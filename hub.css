@@ -250,3 +250,29 @@ body.full #sPkg .side { display: none; }
 .xr input, .xbar input { width: 22px; height: 22px; accent-color: var(--acc); flex: none; }
 .xr b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .xr .meta { font-size: 12.5px; color: var(--dim); white-space: nowrap; }
 .list .fhead, .list .ghead, .list .xbar { grid-column: 1 / -1; }
+/* Ordner (Pfad, Ordnerzeilen, „…“) */
+#folders { align-items: center; }
+#folders .sep { color: var(--dim); }
+#folders select { font: inherit; font-size: 13px; color: var(--txt); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 6px 10px; }
+.fd { display: flex; align-items: stretch; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.fd .fdo { flex: 1; display: flex; align-items: center; gap: 10px; background: none; border: 0; border-radius: 0; padding: 14px; text-align: left; min-width: 0; }
+.fd .fic { color: var(--cur); font-size: 18px; } .fd b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fd .meta { color: var(--dim); font-size: 12.5px; }
+.more { background: none; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 0 14px; font-size: 18px; color: var(--dim); }
+.pkw { position: relative; display: flex; } .pkw .pk { flex: 1; min-width: 0; padding-right: 44px; }
+.pkw .more { position: absolute; right: 4px; top: 4px; border: 0; padding: 6px 10px; border-radius: 8px; }
+.pick { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow: auto; }
+.pick button { text-align: left; background: none; border: 0; border-radius: 8px; padding: 11px 12px; }
+.pick button:active { background: var(--row); }
+/* XML hochladen, Spiel-Seite */
+.upx { background: var(--acc); border-color: var(--acc); color: #062b14; font-weight: 700; border-radius: 8px; }
+.xpend { grid-column: 1 / -1; background: var(--panel); border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
+.game { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; text-align: left; display: flex; flex-direction: column; gap: 4px; }
+.game b { font-size: 16px; } .game .meta { color: var(--dim); font-size: 12.5px; }
+.ghero { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; } .ghero h2 { margin: 4px 0 0; font-size: 22px; } .ghero .meta { color: var(--dim); }
+.back2 { align-self: flex-start; background: none; border: 0; color: var(--cur); padding: 4px 0; font-size: 15px; }
+.gsec { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.gnone { padding: 6px 2px; }
+.arc .files .pkl { display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--cur) 18%, var(--row)); border: 1px solid var(--line); text-align: left; }
+.arc .files .pkl small { color: var(--dim); }
+.views { flex-wrap: wrap; }
