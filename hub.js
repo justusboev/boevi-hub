@@ -37,7 +37,7 @@ const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.6';
+const APP_VER = '1.7';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -72,6 +72,7 @@ async function loadList(quiet) {
   catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
 async function renderList() {
+  if (ST.view && ST.view !== 'pk') { renderArcBar(); return ST.view === 'xml' ? renderXml() : renderArc(); }
   const el = $('#pkgList');
   let L = ((ST.idx && ST.idx.pakete) || []).slice().sort((a, b) => String(b.name).localeCompare(String(a.name), 'de', { numeric: true }));
   const offl = await offlineSet();
@@ -100,6 +101,107 @@ async function renderList() {
       <span class="tags">${offl.has(p.id) ? '<span class="tag offl">auf dem Gerät</span>' : ''}${nf ? `<span class="tag fl">⚑ ${nf}</span>` : ''}</span></span></button>`;
   }).join('');
   el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
+}
+
+// ---------------------------------------------------------------- Archiv und XML (aus dem Upload-Manager, Inhaltsverzeichnis archiv.json)
+// Archiv: alles nach Saison und Spiel, mit Steckbrief und Dateien zum Laden. XML: alle Spiel-XML, Häkchen, „Markierte“ oder „Alle“ als ZIP.
+ST.view = LS.get('hub-view', 'pk'); ST.arc = LS.get('hub-arc', null); ST.af = LS.get('hub-af', { s: '', g: '', a: '', t: '' }); ST.xsel = new Set();
+const ARC_SHARE = { staff: 'Staff', alle: 'Alle' };
+const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(0.1, b / 1048576).toFixed(b > 104857600 ? 0 : 1) + ' MB');
+async function loadArc(quiet) {
+  if (!navigator.onLine) return renderView();
+  try { const a = await getJson('archiv.json'); ST.arc = a || { items: [] }; LS.set('hub-arc', ST.arc); } catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
+  renderView();
+}
+function setView(v) {
+  ST.view = v; LS.set('hub-view', v);
+  document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  $('#chips').hidden = v !== 'pk'; $('#arcBar').hidden = v === 'pk'; if (v !== 'pk') $('#folders').hidden = true;
+  $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'xml' ? 'Spiel suchen …' : 'Im Archiv suchen …';
+  if (v === 'pk') return renderList();
+  if (!ST.arc) loadArc(); else { renderView(); loadArc(true); }
+}
+function arcItems() {
+  let L = ((ST.arc && ST.arc.items) || []).slice();
+  if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
+  return L;
+}
+function renderView() { if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else renderArc(); }
+function renderArcBar() {
+  const L = arcItems(), F = ST.af;
+  const opt = (k, label, vals) => `<select data-af="${k}"><option value="">${label}</option>${[...new Set(vals.filter(Boolean))].sort((a, b) => String(b).localeCompare(String(a), 'de', { numeric: true })).map((v) => `<option ${F[k] === v ? 'selected' : ''} value="${esc(v)}">${esc(k === 't' ? ARC_SHARE[v] || v : v)}</option>`).join('')}</select>`;
+  $('#arcBar').innerHTML = opt('s', 'Alle Saisons', L.map((x) => x.saison)) + opt('g', 'Alle Gegner', L.map((x) => x.gegner)) + (ST.view === 'arc' ? opt('a', 'Alle Arten', L.map((x) => x.art)) + opt('t', 'Teilen mit: alle', L.map((x) => x.teilenMit)) : '');
+  $('#arcBar').querySelectorAll('select').forEach((s) => (s.onchange = () => { ST.af[s.dataset.af] = s.value; LS.set('hub-af', ST.af); renderView(); }));
+}
+function arcFiltered() {
+  const F = ST.af, q = ST.q.trim().toLowerCase();
+  return arcItems().filter((x) => (!F.s || x.saison === F.s) && (!F.g || x.gegner === F.g) && (ST.view !== 'arc' || ((!F.a || x.art === F.a) && (!F.t || x.teilenMit === F.t)))
+    && (!q || [x.name, x.gegner, x.spiel, x.art, x.worum, x.ergebnis].join(' ').toLowerCase().includes(q)));
+}
+const arcUrl = (x, f) => fileUrl(`${x.dir}/${f}`);
+function renderArc() {
+  const el = $('#pkgList'), L = arcFiltered().sort((a, b) => String(b.saison).localeCompare(String(a.saison)) || String(b.spiel).localeCompare(String(a.spiel), 'de', { numeric: true }) || String(a.art).localeCompare(String(b.art)));
+  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch nichts im Archiv. Hochgeladen wird über den Upload-Manager in BÖVI.'}</div>`; return; }
+  let lastS = null, lastG = null;
+  el.innerHTML = L.map((x) => {
+    let h = '';
+    if (x.saison !== lastS) { lastS = x.saison; lastG = null; h += `<div class="fhead">Saison ${esc(x.saison || '–')}</div>`; }
+    if (x.spiel !== lastG) { lastG = x.spiel; h += `<div class="ghead">${esc(x.spiel || 'Ohne Spiel')}${x.ergebnis ? ` <span>${esc(x.ergebnis)}</span>` : ''}</div>`; }
+    const open = ST.open['a:' + x.id];
+    return h + `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
+      <span class="meta">${esc(x.datum || '')}${x.teilenMit ? ' · ' + esc(ARC_SHARE[x.teilenMit] || x.teilenMit) : ''} · ${mb(x.bytes || 0)}</span></button>
+      ${open ? `<div class="ab">${x.worum ? `<p class="wo">${esc(x.worum)}</p>` : ''}<p class="dim">Hochgeladen ${esc(fmtDate(x.hochgeladen))}${x.von ? ' von ' + esc(x.von) : ''}</p>
+        <div class="files">${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)}</small></a>`).join('')}</div></div>` : ''}</div>`;
+  }).join('');
+  el.querySelectorAll('.arc .ah').forEach((b) => (b.onclick = () => { const id = b.parentElement.dataset.a; ST.open['a:' + id] = !ST.open['a:' + id]; renderArc(); }));
+}
+function renderXml() {
+  const el = $('#pkgList'), L = arcFiltered().sort((a, b) => String(b.spiel).localeCompare(String(a.spiel), 'de', { numeric: true }));
+  for (const id of [...ST.xsel]) if (!L.some((x) => x.id === id)) ST.xsel.delete(id);
+  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiel-XML im Archiv.'}</div>`; return; }
+  el.innerHTML = `<div class="xbar"><label><input type="checkbox" id="xAll" ${ST.xsel.size === L.length ? 'checked' : ''}> Alle markieren</label><span class="grow"></span>
+      <button class="big" id="xSel" ${ST.xsel.size ? '' : 'disabled'}>Markierte laden${ST.xsel.size ? ` (${ST.xsel.size})` : ''}</button><button class="big" id="xAllDl">Alle laden (${L.length})</button></div>` +
+    L.map((x) => `<label class="xr"><input type="checkbox" data-x="${esc(x.id)}" ${ST.xsel.has(x.id) ? 'checked' : ''}><b>${esc(x.name)}</b><span class="meta">${esc(x.datum || '')}${x.ergebnis ? ' · ' + esc(x.ergebnis) : ''}</span></label>`).join('');
+  el.querySelectorAll('[data-x]').forEach((c) => (c.onchange = () => { if (c.checked) ST.xsel.add(c.dataset.x); else ST.xsel.delete(c.dataset.x); renderXml(); }));
+  $('#xAll').onchange = (e) => { ST.xsel = new Set(e.target.checked ? L.map((x) => x.id) : []); renderXml(); };
+  $('#xSel').onclick = () => xmlDownload(L.filter((x) => ST.xsel.has(x.id)));
+  $('#xAllDl').onclick = () => xmlDownload(L);
+}
+async function xmlDownload(list) {
+  if (!list.length) return;
+  toast(`Lade ${list.length} XML …`, 60000);
+  const out = [];
+  try {
+    for (const x of list) {
+      const f = (x.files || []).find((y) => /\.xml$/i.test(y.name)); if (!f) continue;
+      const r = await fetch(arcUrl(x, f.name)); if (!r.ok) throw new Error('XML nicht ladbar: ' + x.name);
+      out.push({ name: f.name.split('/').pop(), data: new Uint8Array(await r.arrayBuffer()) });
+    }
+  } catch (e) { return toast(e.message); }
+  const blob = out.length === 1 ? new Blob([out[0].data], { type: 'application/xml' }) : zipStore(out);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = out.length === 1 ? out[0].name : `BOEVI-XML-${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  toast(out.length === 1 ? 'XML geladen' : `${out.length} XML als ZIP geladen`);
+}
+// ZIP ohne Kompression (XML sind klein), Dateinamen in UTF-8
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = (d) => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC_T[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zipStore(files) {
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  const now = new Date(), dd = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(), dt = (now.getHours() << 11) | (now.getMinutes() << 5);
+  const used = new Set();
+  for (const f of files) {
+    let nm = f.name, k = 2; while (used.has(nm)) nm = f.name.replace(/(\.[^.]+)?$/, ` (${k++})$1`); used.add(nm);
+    const n = enc.encode(nm), crc = crc32(f.data), sz = f.data.length;
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, crc, true); h.setUint32(18, sz, true); h.setUint32(22, sz, true); h.setUint16(26, n.length, true);
+    parts.push(new Uint8Array(h.buffer), n, f.data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true); c.setUint32(16, crc, true); c.setUint32(20, sz, true); c.setUint32(24, sz, true); c.setUint16(28, n.length, true); c.setUint32(42, off, true);
+    cen.push(new Uint8Array(c.buffer), n);
+    off += 30 + n.length + sz;
+  }
+  const cs = cen.reduce((x, p) => x + p.length, 0);
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, new Uint8Array(e.buffer)], { type: 'application/zip' });
 }
 
 // ---------------------------------------------------------------- Offline (Cache)
@@ -556,7 +658,7 @@ async function boot() {
   $('#infoDlg').onclick = (e) => { if (e.target.id === 'infoDlg') $('#infoDlg').hidden = true; };
   // gelöschte Fahnen vom Analysten regelmäßig abholen, solange ein Paket offen ist
   setInterval(() => { if (ST.pkg && !$('#sPkg').hidden && navigator.onLine) checkDel(ST.pkg); }, 30000);
-  $('#btnReload').onclick = () => loadList();
+  $('#btnReload').onclick = () => (ST.view === 'pk' ? loadList() : loadArc());
   $('#btnTheme').onclick = toggleTheme;
   $('#btnBack').onclick = () => { V().pause(); fbFlush(); loadList(true); };
   $('#btnFlag').onclick = () => { if (ST.cur) setFb(ST.cur, { f: !(ST.fb[ST.cur] && ST.fb[ST.cur].f) }); };
@@ -566,12 +668,13 @@ async function boot() {
   $('#noteCan').onclick = () => ($('#noteDlg').hidden = true);
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
-  $('#q').oninput = (e) => { ST.q = e.target.value; renderList(); };
+  $('#q').oninput = (e) => { ST.q = e.target.value; renderView(); };
+  document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => setView(b.dataset.v)));
   document.querySelectorAll('#chips button').forEach((b) => (b.onclick = () => { ST.filt = b.dataset.f; document.querySelectorAll('#chips button').forEach((x) => x.classList.toggle('on', x === b)); renderList(); }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(() => $('#splash').classList.add('out'), 700);
   if (!CFG.w || !CFG.r || !CFG.pw || !ST.me) return needLogin();
-  loadList(); devPing(true);
+  loadList(); devPing(true); setView(ST.view || 'pk');
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { devPing(); if (ST.pkg && !$('#sPkg').hidden) checkDel(ST.pkg); } });
   for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('hub-fbdirty:')) fbFlush(k.slice(12)); }
 }
