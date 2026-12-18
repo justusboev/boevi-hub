@@ -38,7 +38,7 @@
     <button class="tb" id="btnReload" title="Neu laden"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg></button>
     <button class="tb" id="btnSet" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
-  <div class="views" id="views"><button data-v="pk">Pakete</button><button data-v="game">Spiel</button><button data-v="arc">Archiv</button><button data-v="xml">XML</button></div>
+  <div class="views" id="views"><button data-v="pk">Videos<i></i></button><button data-v="game">Spiel<i></i></button><button data-v="arc">Archiv<i></i></button><button data-v="xml">XML<i></i></button><span class="grow"></span><button class="lay" id="layBtn"></button></div>
   <div class="filters">
     <input id="q" type="search" placeholder="Suchen …" autocomplete="off">
     <div class="arcbar" id="arcBar" hidden></div>
@@ -55,6 +55,7 @@
     <b class="pname" id="pName"></b>
     <span class="grow"></span>
     <span class="sync" id="sync"></span>
+    <button class="tb lbl" id="btnDlClip" title="Diesen Clip herunterladen"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Clip</span></button>
     <button class="tb lbl" id="btnOffline" title="Aufs Gerät laden"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Laden</span></button>
     <button class="tb" id="btnSet2" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
@@ -105,6 +106,7 @@
 <!-- Notiz -->
 <div id="noteDlg" class="dlg" hidden><div class="dlgc"><div class="thr" id="thr" hidden></div><div class="row rep" id="repRow" hidden><input id="repTxt" placeholder="Antworten …" autocomplete="off"><button class="big sm" id="repSend">Senden</button></div><b>Deine Notiz zu dieser Szene</b><textarea id="noteTxt" rows="4" placeholder="z.B. in der Besprechung zeigen"></textarea><div class="row"><span class="grow"></span><button class="ghost" id="noteCan">Abbrechen</button><button class="big" id="noteOk">Speichern</button></div></div></div>
 <div id="menu" class="menu" hidden></div>
+<div id="dlDlg" class="dlg" hidden><div class="dlgc"><b id="dlTitle"></b><div id="dlList" class="dll"></div><div class="row"><button class="big" id="dlAll">Alle laden</button><span class="grow"></span><button class="ghost" id="dlClose">Schließen</button></div></div></div>
 <div id="pickDlg" class="dlg" hidden><div class="dlgc"><b id="pickTitle"></b><div id="pickList" class="pick"></div><div class="row"><button class="ghost" id="pickNew">＋ Neuer Ordner</button><span class="grow"></span><button class="ghost" id="pickCan">Abbrechen</button></div></div></div>
 <input type="file" id="xmlIn" accept=".xml,text/xml,application/xml" multiple hidden>
 <div id="toast" hidden></div>

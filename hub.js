@@ -20,6 +20,7 @@ let CFG = LS.get('hub-cfg2', {});
 if (!CFG.w && location.protocol === 'https:' && /workers\.dev$|pages\.dev$/.test(location.hostname)) CFG.w = location.origin;
 // Verbindung aus dem Link lesen (#… oder ?…) und in der Adresse lassen: iPhone/iPad legen die App mit genau dieser Adresse
 // auf den Home-Bildschirm, und die Home-Bildschirm-App hat einen eigenen Speicher.
+var DEEP = /^#(v|g)=/.test(location.hash) ? location.hash : ''; // geteilter Link auf ein Video oder Spiel
 { const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search), src = h.get('w') && h.get('r') ? h : q;
   if (src.get('w') && src.get('r')) { CFG = { ...CFG, w: src.get('w').replace(/\/+$/, ''), r: src.get('r'), f: src.get('f') || '' }; LS.set('hub-cfg2', CFG); }
   if (CFG.w && CFG.r) { const want = `?${new URLSearchParams({ w: CFG.w, r: CFG.r, f: CFG.f || '' })}`; if (location.search !== want || location.hash) history.replaceState(null, '', location.pathname + want); } }
@@ -37,7 +38,7 @@ const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.9';
+const APP_VER = '2.0';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -68,7 +69,7 @@ addEventListener('online', () => { net(); fbFlush(); }); addEventListener('offli
 async function loadList(quiet) {
   show('sList'); net(); renderList();
   if (!navigator.onLine) return;
-  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); await loadOrd(); renderList(); autoLoad(); }
+  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); await loadOrd(); renderList(); autoLoad(); if (!ST.arc || !quiet) loadArc(true); handleHash(); }
   catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
 // Pakete in Ordnern (auch Ordner in Ordnern). Verschieben/Umbenennen in der App wird in _ordnung.json im Rückmelde-Ordner gespeichert
@@ -111,6 +112,7 @@ function allFolders(L) {
 }
 const pkSort = (a, b) => (ST.psort === 'name' ? String(a.name).localeCompare(String(b.name), 'de', { numeric: true }) : ST.psort === 'datum' ? String(b.name).localeCompare(String(a.name), 'de', { numeric: true }) : String(b.updated || '').localeCompare(String(a.updated || '')));
 async function renderList() {
+  applyLay(); updBadges();
   if (ST.view && ST.view !== 'pk') { const sb = $('#selBar'); if (sb) sb.hidden = true; renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
   const el = $('#pkgList');
   let L = visPk();
@@ -141,10 +143,10 @@ async function renderList() {
     L = L.filter((p) => folOf(p) === ST.dir);
   }
   L.sort(pkSort);
-  if (!L.length && !dirs.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : ST.dir ? 'Dieser Ordner ist leer.' : 'Noch keine Pakete im Hub.'}</div>`; return; }
+  if (!L.length && !dirs.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : ST.dir ? 'Dieser Ordner ist leer.' : 'Noch keine Videos im Hub.'}</div>`; return; }
   const cnt = (f) => visPk().filter((p) => folOf(p) === f || folOf(p).startsWith(f + '/')).length;
   const selK = (k) => (ST.sel.has(k) ? ' sel' : '');
-  el.innerHTML = dirs.map((f) => { const c = folderCol(f); return `<div class="fd${selK('f:' + f)}" data-f="${esc(f)}" style="${c ? `--fc:${c}` : ''}"><button class="fdo">${ST.selMode ? '<span class="ck"></span>' : ''}<span class="fic">${c ? '■' : '▸'}</span><b>${esc(f.split('/').pop())}</b><span class="meta">${cnt(f)} Paket${cnt(f) === 1 ? '' : 'e'}</span></button><button class="more" data-fm="${esc(f)}">…</button></div>`; }).join('') +
+  el.innerHTML = dirs.map((f) => { const c = folderCol(f); return `<div class="fd${selK('f:' + f)}" data-f="${esc(f)}" style="${c ? `--fc:${c}` : ''}"><button class="fdo">${ST.selMode ? '<span class="ck"></span>' : ''}<span class="fic">${c ? '■' : '▸'}</span><b>${esc(f.split('/').pop())}</b><span class="meta">${cnt(f)} Video${cnt(f) === 1 ? '' : 's'}</span></button><button class="more" data-fm="${esc(f)}">…</button></div>`; }).join('') +
     L.map((p) => {
       const nf = Object.keys(LS.get('hub-fb:' + p.id, {})).length;
       return `<div class="pkw${selK('p:' + p.id)}"><button class="pk" data-p="${esc(p.id)}">${ST.selMode ? '<span class="ck"></span>' : ''}<span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
@@ -154,8 +156,8 @@ async function renderList() {
   const tog = (k) => { if (ST.sel.has(k)) ST.sel.delete(k); else ST.sel.add(k); renderList(); };
   el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => (ST.selMode ? tog('p:' + b.dataset.p) : openPkg(b.dataset.p))));
   el.querySelectorAll('.fdo').forEach((b) => (b.onclick = () => { if (ST.selMode) return tog('f:' + b.parentElement.dataset.f); ST.dir = b.parentElement.dataset.f; LS.set('hub-dir', ST.dir); renderList(); }));
-  el.querySelectorAll('[data-fm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const f = b.dataset.fm, nm = f.split('/').pop(); menuBelow(b, [{ label: 'Umbenennen', fn: () => renameFolder(f) }, { label: 'Farbe …', fn: () => pickColor(f) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => moveFolder(f, d), f) }, { label: 'Neuer Ordner darin', fn: () => newFolder(f) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`Ordner „${nm}“ mit ${cnt(f)} Paket(en)`)) toTrash([{ type: 'folder', ref: f, name: nm }]); } }]); }));
-  el.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.pm, pk = pkgById(id), nm = pkName(pk); menuBelow(b, [{ label: 'Umbenennen', fn: () => renamePkg(id) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => saveOrd((o) => { o.pk[id] = d; if (d) o.order[d] = new Date().toISOString(); })) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`„${nm}“`)) toTrash([{ type: 'pk', ref: id, name: nm }]); } }]); }));
+  el.querySelectorAll('[data-fm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const f = b.dataset.fm, nm = f.split('/').pop(); menuBelow(b, [{ label: 'Umbenennen', fn: () => renameFolder(f) }, { label: 'Farbe …', fn: () => pickColor(f) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => moveFolder(f, d), f) }, { label: 'Neuer Ordner darin', fn: () => newFolder(f) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`Ordner „${nm}“ mit ${cnt(f)} Video(s)`)) toTrash([{ type: 'folder', ref: f, name: nm }]); } }]); }));
+  el.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.pm, pk = pkgById(id), nm = pkName(pk); menuBelow(b, [{ label: 'Herunterladen …', fn: () => dlPkg(id) }, { label: 'Link kopieren', fn: () => shareLink('v', id) }, { label: 'Umbenennen', fn: () => renamePkg(id) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => saveOrd((o) => { o.pk[id] = d; if (d) o.order[d] = new Date().toISOString(); })) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`„${nm}“`)) toTrash([{ type: 'pk', ref: id, name: nm }]); } }]); }));
   selBar();
 }
 // Mehrfachauswahl: unten eine Leiste mit Verschieben und Papierkorb
@@ -235,6 +237,82 @@ function pickFolder(title, cb, self) {
   $('#pickNew').onclick = () => { const n = cleanName(prompt('Name des neuen Ordners (oberste Ebene)')); if (!n) return; close(); cb(n); };
 }
 
+// ---------------------------------------------------------------- Liste oder Kacheln (pro Reiter, Standard: Liste mit ganzem Namen)
+ST.lay = { pk: 'list', game: 'list', arc: 'list', xml: 'list', ...LS.get('hub-lay', {}) };
+function applyLay() {
+  const l = ST.lay[ST.view || 'pk'] || 'list';
+  $('#pkgList').classList.toggle('aslist', l === 'list');
+  const b = $('#layBtn'); if (b) b.innerHTML = l === 'list' ? '▦ Kacheln' : '☰ Liste';
+}
+// ---------------------------------------------------------------- Herunterladen (alles: Clips, ZIP, PDF, XML)
+const dlName = (s) => String(s || 'Datei').replace(/[\/\\:*?"<>|]+/g, '-').trim();
+function dlDialog(title, files) {
+  $('#dlTitle').textContent = title;
+  $('#dlList').innerHTML = files.length ? files.map((f, i) => `<a href="${esc(f.url)}" target="_blank" rel="noopener" download="${esc(f.name)}" data-i="${i}"><span>${esc(f.name)}</span><small>${f.size ? mb(f.size) : ''} ⬇</small></a>`).join('') : '<p class="hint">Keine Dateien.</p>';
+  $('#dlAll').hidden = files.length < 2;
+  $('#dlAll').onclick = () => dlAll(files);
+  $('#dlClose').onclick = () => ($('#dlDlg').hidden = true);
+  $('#dlDlg').hidden = false;
+}
+// alle nacheinander: jede Datei laden und als Download speichern (so blockiert Safari nichts)
+async function dlAll(files) {
+  let i = 0;
+  for (const f of files) {
+    i++; toast(`Lade ${i} von ${files.length}: ${f.name}`, 600000);
+    try {
+      const r = await fetch(f.url); if (!r.ok) throw new Error('Fehler ' + r.status);
+      const b = await r.blob(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = f.name;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 8000);
+      await new Promise((ok) => setTimeout(ok, 700));
+    } catch (e) { toast(`${f.name}: ${e.message}`); return; }
+  }
+  toast(`${files.length} Dateien geladen`);
+}
+async function pkgFiles(id) {
+  let man = LS.get('hub-pkg:' + id);
+  try { if (navigator.onLine) man = (await getJson(`pakete/${id}/paket.json`)) || man; } catch {}
+  const out = [];
+  if (man) for (const row of man.rows || []) for (const c of row.clips || []) if (c.file) out.push({ name: dlName(`${String(c.nr || out.length + 1).padStart(2, '0')} ${c.name || row.name}`) + (c.file.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0], url: fileUrl(`pakete/${id}/${c.file}`) });
+  // dazu, was im Archiv zu diesem Video liegt (Organiser als ZIP, PDF)
+  for (const x of ((ST.arc && ST.arc.items) || []).filter((y) => !arcHidden(y) && (y.pakete || []).some((k) => k.id === id))) out.push(...arcFiles(x));
+  return out;
+}
+const arcFiles = (x) => (x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => ({ name: f.name.split('/').pop(), url: arcUrl(x, f.name), size: f.size }));
+async function dlPkg(id) { toast('Lade Liste …', 3000); const f = await pkgFiles(id); dlDialog(`„${pkName(pkgById(id))}“ herunterladen`, f); }
+async function dlGame(g) {
+  toast('Lade Liste …', 3000);
+  const files = [];
+  for (const x of [...g.xml, ...g.arc]) files.push(...arcFiles(x));
+  for (const p of g.pk) for (const f of await pkgFiles(p.id)) if (!files.some((y) => y.url === f.url)) files.push({ ...f, name: dlName(pkName(p)) + ' - ' + f.name });
+  dlDialog(`Alles zu „${g.spiel}“`, files);
+}
+// ---------------------------------------------------------------- Link teilen: öffnet direkt ein Video oder ein Spiel
+function shareLink(kind, val) {
+  const url = `${location.origin}${location.pathname}#${kind}=${encodeURIComponent(val)}`;
+  const done = () => toast('Link kopiert. Wer ihn öffnet, braucht das Hub-Passwort.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, () => prompt('Link kopieren:', url));
+  else prompt('Link kopieren:', url);
+}
+function handleHash() {
+  const m = /^#(v|g)=(.+)$/.exec(location.hash || DEEP || ''); DEEP = ''; if (!m) return;
+  const val = decodeURIComponent(m[2]);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (m[1] === 'v') { if (pkgById(val)) openPkg(val); else toast('Video nicht gefunden'); }
+  else { ST.game = val; setView('game'); }
+}
+window.addEventListener('hashchange', () => { if (ST.idx) handleHash(); });
+// ---------------------------------------------------------------- Zähler an den Reitern: was ist neu seit dem letzten Besuch
+function updBadges() {
+  const n = { pk: visPk().filter((p) => ST.seen[p.id] !== p.updated).length };
+  const A = ((ST.arc && ST.arc.items) || []).filter((x) => !arcHidden(x));
+  const since = (k) => { let v = LS.get('hub-tseen-' + k, ''); if (!v) { v = new Date().toISOString(); LS.set('hub-tseen-' + k, v); } return v; };
+  n.arc = A.filter((x) => x.typ !== 'spiel-xml' && String(x.hochgeladen || '') > since('arc')).length;
+  n.xml = A.filter((x) => x.typ === 'spiel-xml' && String(x.hochgeladen || '') > since('xml')).length;
+  n.game = ST.arc ? gameList().filter((g) => [...g.xml, ...g.arc].some((x) => String(x.hochgeladen || '') > since('game')) || g.pk.some((p) => String(p.updated || '') > since('game'))).length : 0;
+  document.querySelectorAll('#views button[data-v]').forEach((b) => { const k = n[b.dataset.v] || 0; const i = b.querySelector('i'); if (i) { i.textContent = k ? String(k) : ''; i.hidden = !k; } });
+}
+function markTabSeen(v) { if (v === 'pk') return; if (!LS.get('hub-tseen-' + v, '')) LS.set('hub-tseen-' + v, new Date().toISOString()); clearTimeout(markTabSeen.t); markTabSeen.t = setTimeout(() => { LS.set('hub-tseen-' + v, new Date().toISOString()); updBadges(); }, 4000); }
+
 // ---------------------------------------------------------------- Archiv und XML (aus dem Upload-Manager, Inhaltsverzeichnis archiv.json)
 // Archiv: alles nach Saison und Spiel, mit Steckbrief und Dateien zum Laden. XML: alle Spiel-XML, Häkchen, „Markierte“ oder „Alle“ als ZIP.
 ST.view = LS.get('hub-view', 'pk'); ST.arc = LS.get('hub-arc', null); ST.af = LS.get('hub-af', { s: '', g: '', a: '', t: '' }); ST.xsel = new Set();
@@ -246,7 +324,7 @@ async function loadArc(quiet) {
   renderView();
 }
 function setView(v) {
-  ST.view = v; LS.set('hub-view', v);
+  ST.view = v; LS.set('hub-view', v); markTabSeen(v);
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
   $('#chips').hidden = v !== 'pk'; $('#arcBar').hidden = v === 'pk'; if (v !== 'pk') $('#folders').hidden = true;
   $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'xml' || v === 'game' ? 'Spiel suchen …' : 'Im Archiv suchen …';
@@ -259,7 +337,7 @@ function arcItems() {
   if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
   return L;
 }
-function renderView() { if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
+function renderView() { applyLay(); updBadges(); if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
 function renderArcBar() {
   const L = arcItems(), F = ST.af;
   const opt = (k, label, vals) => `<select data-af="${k}"><option value="">${label}</option>${[...new Set(vals.filter(Boolean))].sort((a, b) => String(b).localeCompare(String(a), 'de', { numeric: true })).map((v) => `<option ${F[k] === v ? 'selected' : ''} value="${esc(v)}">${esc(k === 't' ? ARC_SHARE[v] || v : v)}</option>`).join('')}</select>`;
@@ -286,15 +364,16 @@ function arcCard(x) {
   return `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="more amore" data-am="${esc(x.id)}">…</button><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
       <span class="meta">${esc(x.datum || '')}${x.teilenMit ? ' · ' + esc(ARC_SHARE[x.teilenMit] || x.teilenMit) : ''} · ${mb(x.bytes || 0)}</span></button>
       ${open ? `<div class="ab">${x.worum ? `<p class="wo">${esc(x.worum)}</p>` : ''}<p class="dim">${x.spiel ? esc(x.spiel) + ' · ' : ''}Hochgeladen ${esc(fmtDate(x.hochgeladen))}${x.von ? ' von ' + esc(x.von) : ''}</p>
-        <div class="files">${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)}</small></a>`).join('')}
-        ${(x.pakete || []).filter((k) => pkgVis(k.id)).map((k) => `<button class="pkl" data-open="${esc(k.id)}"><span>▶ ${esc(pkName(pkgVis(k.id)))}</span><small>${k.kind === 'video' ? 'Gesamtvideo' : 'Paket ansehen'}</small></button>`).join('')}</div></div>` : ''}</div>`;
+        <div class="files">${arcFiles(x).length > 1 ? `<button class="dlall" data-dla="${esc(x.id)}">⬇ Alles laden (${arcFiles(x).length})</button>` : ''}${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)} ⬇</small></a>`).join('')}
+        ${(x.pakete || []).filter((k) => pkgVis(k.id)).map((k) => `<button class="pkl" data-open="${esc(k.id)}"><span>▶ ${esc(pkName(pkgVis(k.id)))}</span><small>${k.kind === 'video' ? 'Gesamtvideo' : 'ansehen'}</small></button>`).join('')}</div></div>` : ''}</div>`;
 }
 const pkgById = (id) => ((ST.idx && ST.idx.pakete) || []).find((p) => p.id === id);
 const pkgVis = (id) => { const p = pkgById(id); return p && !pkHidden(p) ? p : null; };
 function wireArc(el, rerender) {
   el.querySelectorAll('.arc .ah').forEach((b) => (b.onclick = () => { const id = b.parentElement.dataset.a; ST.open['a:' + id] = !ST.open['a:' + id]; rerender(); }));
   el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openPkg(b.dataset.open)));
-  el.querySelectorAll('[data-am]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.am); if (!x) return; menuBelow(b, [{ label: 'In den Papierkorb', fn: () => { if (askTrash(`„${x.name}“`)) toTrash([{ type: 'arc', ref: x.id, name: x.name }]); } }]); }));
+  el.querySelectorAll('[data-dla]').forEach((b) => (b.onclick = () => { const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.dla); if (x) dlAll(arcFiles(x)); }));
+  el.querySelectorAll('[data-am]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.am); if (!x) return; menuBelow(b, [{ label: 'Herunterladen …', fn: () => dlDialog(`„${x.name}“ herunterladen`, arcFiles(x)) }, ...(x.spiel ? [{ label: 'Zum Spiel', fn: () => { ST.game = x.spiel; setView('game'); } }] : []), { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`„${x.name}“`)) toTrash([{ type: 'arc', ref: x.id, name: x.name }]); } }]); }));
 }
 function renderArc() {
   const el = $('#pkgList'), S = ST.asort;
@@ -396,11 +475,11 @@ function renderGames() {
   if (ST.game) return renderGame(ST.game);
   const F = ST.af, q = ST.q.trim().toLowerCase();
   const L = gameList().filter((g) => (!F.s || g.saison === F.s) && (!q || [g.spiel, g.gegner, g.ergebnis].join(' ').toLowerCase().includes(q))).sort((a, b) => b.spiel.localeCompare(a.spiel, 'de', { numeric: true }));
-  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiele. Sie entstehen aus dem Archiv und den Paketen.'}</div>`; return; }
+  if (!L.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiele. Sie entstehen aus dem Archiv und den Videos.'}</div>`; return; }
   let lastS = null;
   el.innerHTML = L.map((g) => {
     const h = g.saison !== lastS ? `<div class="fhead">Saison ${esc((lastS = g.saison) || '–')}</div>` : '';
-    return h + `<button class="game" data-g="${esc(g.spiel)}"><b>${esc(g.spiel)}</b><span class="meta">${g.ergebnis ? esc(g.ergebnis) + ' · ' : ''}${g.xml.length} XML · ${g.pk.length} Paket${g.pk.length === 1 ? '' : 'e'} · ${g.arc.length} im Archiv</span></button>`;
+    return h + `<button class="game" data-g="${esc(g.spiel)}"><b>${esc(g.spiel)}</b><span class="meta">${g.ergebnis ? esc(g.ergebnis) + ' · ' : ''}${g.xml.length} XML · ${g.pk.length} Video${g.pk.length === 1 ? '' : 's'} · ${g.arc.length} im Archiv</span></button>`;
   }).join('');
   el.querySelectorAll('.game').forEach((b) => (b.onclick = () => { ST.game = b.dataset.g; renderView(); $('#pkgList').scrollTop = 0; }));
 }
@@ -409,11 +488,14 @@ function renderGame(key) {
   if (!g) { ST.game = null; return renderGames(); }
   const sec = (t, inner) => `<div class="gsec"><div class="ghead">${t}</div>${inner}</div>`;
   const xml = g.xml.length ? g.xml.sort((a, b) => String(b.hochgeladen).localeCompare(String(a.hochgeladen))).map(arcCard).join('') : '<div class="dim gnone">Keine XML</div>';
-  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(pkName(p))}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span></button>`).join('') : '<div class="dim gnone">Keine Pakete</div>';
+  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(pkName(p))}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span><span class="gdl" data-gdl="${esc(p.id)}" title="Herunterladen">⬇</span></button>`).join('') : '<div class="dim gnone">Keine Videos</div>';
   const arc = g.arc.length ? g.arc.sort((a, b) => String(a.art).localeCompare(String(b.art))).map(arcCard).join('') : '<div class="dim gnone">Nichts im Archiv</div>';
-  el.innerHTML = `<div class="ghero"><button class="back2" id="gBack">‹ Alle Spiele</button><h2>${esc(g.spiel)}</h2><div class="meta">${[g.datum, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`
-    + sec('Pakete zum Ansehen', `<div class="ggrid">${pk}</div>`) + sec('XML', `<div class="ggrid">${xml}</div>`) + sec('Archiv', `<div class="ggrid">${arc}</div>`);
+  el.innerHTML = `<div class="ghero"><button class="back2" id="gBack">‹ Alle Spiele</button><h2>${esc(g.spiel)}</h2><div class="meta">${[g.datum, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div>
+    <div class="gact"><button id="gDl">⬇ Alles herunterladen</button><button id="gLink">Link kopieren</button></div></div>`
+    + sec('Videos', `<div class="ggrid">${pk}</div>`) + sec('XML', `<div class="ggrid">${xml}</div>`) + sec('Archiv', `<div class="ggrid">${arc}</div>`);
   $('#gBack').onclick = () => { ST.game = null; renderView(); };
+  $('#gDl').onclick = () => dlGame(g); $('#gLink').onclick = () => shareLink('g', g.spiel);
+  el.querySelectorAll('[data-gdl]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); dlPkg(b.dataset.gdl); }));
   el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
   wireArc(el, () => renderGame(key));
 }
@@ -467,7 +549,7 @@ async function openPkg(id) {
       await checkDel(id);
     } catch (e) { if (e.login) return needLogin(e.message); toast(e.message); }
   }
-  if (!ST.man) { $('#tl').innerHTML = '<div class="empty">Paket nicht gefunden. Es wurde vielleicht gelöscht.</div>'; return; }
+  if (!ST.man) { $('#tl').innerHTML = '<div class="empty">Video nicht gefunden. Es wurde vielleicht gelöscht.</div>'; return; }
   // "gesehen" an den Analysten melden
   if (ST.seen[id] !== ST.man.updated) { ST.seen[id] = ST.man.updated; LS.set('hub-seen', ST.seen); }
   LS.set('hub-lastpkg', id); LS.set('hub-lastpkgname', ST.man.name); devPing(true);
@@ -530,9 +612,9 @@ async function selectClip(cid, play) {
   let src = null;
   const b = await cachedBlob(ST.pkg, x.c.file); if (b) src = blobUrl = URL.createObjectURL(b);
   if (!src) {
-    if (!navigator.onLine) { v.removeAttribute('src'); v.load(); msg.textContent = 'Offline: dieses Paket ist nicht aufs Gerät geladen.'; msg.hidden = false; return; }
+    if (!navigator.onLine) { v.removeAttribute('src'); v.load(); msg.textContent = 'Offline: dieses Video ist nicht aufs Gerät geladen.'; msg.hidden = false; return; }
     src = clipSrc(ST.man, x.c);
-    if (!src) { v.removeAttribute('src'); v.load(); msg.textContent = 'Dieses Paket bitte in BÖVI einmal neu hochladen.'; msg.hidden = false; return; }
+    if (!src) { v.removeAttribute('src'); v.load(); msg.textContent = 'Dieses Video bitte in BÖVI einmal neu hochladen.'; msg.hidden = false; return; }
   }
   if (ST.cur !== cid) return;
   v.src = src; v.load(); v.playbackRate = ST.rate;
@@ -778,9 +860,9 @@ async function downloadPkg(pk, prog) {
 async function removePkg(pk) { const c = await caches.open(MEDIA); for (const r of await c.keys()) if (r.url.includes(`/media/${pk}/`)) await c.delete(r); LS.del('hub-offv:' + pk); }
 async function offlineToggle() {
   const s = await offlineSet(), pk = ST.pkg; if (DL.pk) return toast('Es wird gerade schon geladen');
-  if (s.has(pk)) { if (!confirm('Paket vom Gerät löschen? (Bleibt im Hub)')) return; await removePkg(pk); toast('Vom Gerät gelöscht'); return updOfflineBtn(); }
+  if (s.has(pk)) { if (!confirm('Video vom Gerät löschen? (Bleibt im Hub)')) return; await removePkg(pk); toast('Vom Gerät gelöscht'); return updOfflineBtn(); }
   if (!navigator.onLine) return toast('Dafür braucht es Netz');
-  try { await downloadPkg(pk, (i, n) => { if (ST.pkg === pk) $('#btnOffline').innerHTML = `<span>${i}/${n}</span>`; }); toast('Paket ist jetzt auf dem Gerät'); }
+  try { await downloadPkg(pk, (i, n) => { if (ST.pkg === pk) $('#btnOffline').innerHTML = `<span>${i}/${n}</span>`; }); toast('Video ist jetzt auf dem Gerät'); }
   catch (e) { toast('Laden: ' + e.message); }
   updOfflineBtn();
 }
@@ -806,7 +888,7 @@ function seg(id, opts, cur) { return `<div class="seg" data-s="${id}">${opts.map
 function trashHtml() {
   const T = (ST.ord.trash || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
   if (!T.length) return '<p class="hint">Leer. Gelöschtes bleibt hier 5 Tage, dann ist es endgültig weg.</p>';
-  const lab = { pk: 'Paket', folder: 'Ordner', arc: 'Archiv' };
+  const lab = { pk: 'Video', folder: 'Ordner', arc: 'Archiv' };
   return T.map((t) => {
     const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - new Date(t.at).getTime()) / 86400000));
     return `<div class="tr" data-t="${esc(t.type + '|' + t.ref)}"><div class="trn"><span class="tag art">${lab[t.type] || ''}</span><b>${esc(t.name || t.ref)}</b>
@@ -844,9 +926,9 @@ async function renderSettings() {
     <div class="card"><div class="li"><span>Modus</span>${seg('mode', MODES.map(([k, l]) => [k, l.replace('Nach Clip pausieren', 'Pausieren').replace('Clip wiederholen', 'Wiederholen')]), ST.mode)}</div>
       <div class="li"><span>Tempo</span>${seg('rate', [[0.5, '½×'], [1, '1×'], [2, '2×']], ST.rate)}</div></div>
     <h3>Auf dem Gerät</h3>
-    <div class="card"><div class="li"><span>Neue Pakete automatisch laden</span>${seg('auto', [['1', 'An'], ['0', 'Aus']], LS.get('hub-auto', false) ? '1' : '0')}</div>
-      <div class="li"><span>Belegt</span><b>${offl.size} Paket(e)${use ? ' · ' + use : ''}</b></div>
-      <button class="wide danger" id="sClear"${offl.size ? '' : ' disabled'}>Alle Pakete vom Gerät löschen</button></div>
+    <div class="card"><div class="li"><span>Neue Videos automatisch laden</span>${seg('auto', [['1', 'An'], ['0', 'Aus']], LS.get('hub-auto', false) ? '1' : '0')}</div>
+      <div class="li"><span>Belegt</span><b>${offl.size} Video(s)${use ? ' · ' + use : ''}</b></div>
+      <button class="wide danger" id="sClear"${offl.size ? '' : ' disabled'}>Alle Videos vom Gerät löschen</button></div>
     <h3>App</h3>
     <div class="card"><div class="li"><span>Version</span><b>${APP_VER}</b></div>
       <button class="wide" id="sUpd">Neueste Version holen</button>
@@ -873,7 +955,7 @@ async function renderSettings() {
     if (k === 'rate') { ST.rate = +v; LS.set('hub-rate', ST.rate); V().playbackRate = ST.rate; updModeBtns(); }
     if (k === 'auto') { LS.set('hub-auto', v === '1'); if (v === '1') autoLoad(); }
   })));
-  $('#sClear').onclick = async () => { if (!confirm('Alle Pakete vom Gerät löschen? Im Hub bleiben sie.')) return; const c = await caches.open(MEDIA); for (const r of await c.keys()) await c.delete(r); for (const k of Object.keys(localStorage)) if (k.startsWith('hub-offv:')) localStorage.removeItem(k); toast('Gerät ist leer'); renderSettings(); };
+  $('#sClear').onclick = async () => { if (!confirm('Alle Videos vom Gerät löschen? Im Hub bleiben sie.')) return; const c = await caches.open(MEDIA); for (const r of await c.keys()) await c.delete(r); for (const k of Object.keys(localStorage)) if (k.startsWith('hub-offv:')) localStorage.removeItem(k); toast('Gerät ist leer'); renderSettings(); };
   $('#sUpd').onclick = async () => {
     toast('Hole neueste Version …');
     try { for (const r of (await navigator.serviceWorker.getRegistrations())) await r.unregister(); for (const k of await caches.keys()) if (k !== MEDIA) await caches.delete(k); } catch {}
@@ -927,7 +1009,9 @@ async function boot() {
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
   $('#q').oninput = (e) => { ST.q = e.target.value; renderView(); };
-  document.querySelectorAll('#views button').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') ST.game = null; setView(b.dataset.v); }));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') ST.game = null; setView(b.dataset.v); }));
+  $('#layBtn').onclick = () => { const v = ST.view || 'pk'; ST.lay[v] = (ST.lay[v] || 'list') === 'list' ? 'grid' : 'list'; LS.set('hub-lay', ST.lay); renderView(); };
+  $('#btnDlClip').onclick = () => { const { x } = curInfo(); if (!x || !x.c.file) return toast('Erst einen Clip wählen'); const name = dlName(`${x.c.nr || ''} ${x.c.name || ''}`) + (x.c.file.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0]; dlDialog('Clip herunterladen', [{ name, url: fileUrl(`pakete/${ST.pkg}/${x.c.file}`) }]); };
   $('#xmlIn').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) xmlUpload(fs); };
   document.querySelectorAll('#chips button').forEach((b) => (b.onclick = () => { ST.filt = b.dataset.f; document.querySelectorAll('#chips button').forEach((x) => x.classList.toggle('on', x === b)); renderList(); }));
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
