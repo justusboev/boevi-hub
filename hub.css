@@ -276,3 +276,19 @@ body.full #sPkg .side { display: none; }
 .arc .files .pkl { display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--cur) 18%, var(--row)); border: 1px solid var(--line); text-align: left; }
 .arc .files .pkl small { color: var(--dim); }
 .views { flex-wrap: wrap; }
+/* Ordnerfarben, Auswahl, Papierkorb */
+.fd { border-left: 5px solid var(--fc, var(--line)); } .fd .fic { color: var(--fc, var(--cur)); }
+.ck { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--dim); flex: none; display: inline-block; }
+.sel .ck { background: var(--cur); border-color: var(--cur); box-shadow: inset 0 0 0 3px var(--panel); }
+.pkw .pk .ck { align-self: center; } .pkw.sel .pk, .fd.sel { outline: 2px solid var(--cur); outline-offset: -2px; }
+#selBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--bar); border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(0,0,0,.3); }
+#selBar[hidden] { display: none; } #selBar button:disabled, .xbar button:disabled { opacity: .4; }
+button.danger { background: none; border-color: #a0373c; color: #ff8a86; }
+#folders button.on#selMode { background: var(--cur); border-color: var(--cur); color: #fff; }
+.arc { position: relative; } .arc .ah { padding-right: 44px; } .amore { position: absolute; right: 4px; top: 6px; border: 0 !important; padding: 6px 10px !important; z-index: 1; }
+.cols { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 2px; } .cols button { width: 44px; height: 44px; border-radius: 10px; border: 2px solid var(--line); padding: 0; } .cols .nocol { width: auto; padding: 0 14px; background: var(--row); }
+.tr { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tr .trn { flex: 1 1 260px; display: flex; flex-direction: column; gap: 3px; min-width: 0; } .tr .trn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tr .meta { font-size: 12.5px; color: var(--dim); }
+.tr .tag.art { align-self: flex-start; }
+#trashCard .tr button { flex: none; width: auto; white-space: nowrap; padding: 8px 12px; font-size: 14px; background: var(--btn); border: 1px solid var(--line); border-radius: 8px; color: var(--txt); }
+#trashCard .tr button.danger { background: none; border-color: #a0373c; color: #ff8a86; }

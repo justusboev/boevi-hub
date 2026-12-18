@@ -9,7 +9,7 @@ const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s
 const fmtC = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), c = Math.floor((t % 1) * 100); return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(c).padStart(2, '0')}`; };
 const fmtDate = (iso) => { try { const d = new Date(iso); return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 function toast(t, ms = 2400) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
-function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; document.body.classList.remove('full'); }
+function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; document.body.classList.remove('full'); const sb = document.getElementById('selBar'); if (sb && id !== 'sList') sb.hidden = true; }
 
 // ---------------------------------------------------------------- Hell / Dunkel
 function setTheme(t) { LS.set('hub-theme', t); document.documentElement.classList.toggle('light', t === 'hell'); document.querySelector('meta[name=theme-color]').content = t === 'hell' ? '#ffffff' : '#1e1e1e'; }
@@ -37,7 +37,7 @@ const fileUrl = (p) => api('file', { t: CFG.r, p, x: CFG.pw || '' });
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '1.8';
+const APP_VER = '1.9';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -73,14 +73,32 @@ async function loadList(quiet) {
 }
 // Pakete in Ordnern (auch Ordner in Ordnern). Verschieben/Umbenennen in der App wird in _ordnung.json im Rückmelde-Ordner gespeichert
 // (dort darf die App schreiben); BÖVI am Mac liest dieselbe Datei. Zuletzt benutzte Ordner stehen oben.
-ST.ord = LS.get('hub-ord', { pk: {}, order: {}, extra: [] }); ST.dir = LS.get('hub-dir', ''); ST.psort = LS.get('hub-psort', 'neu');
+ST.ord = { pk: {}, order: {}, extra: [], names: {}, colors: {}, trash: [], ...LS.get('hub-ord', {}) }; ST.selMode = false; ST.sel = new Set(); ST.dir = LS.get('hub-dir', ''); ST.psort = LS.get('hub-psort', 'neu');
 const folOf = (p) => (ST.ord.pk && ST.ord.pk[p.id] !== undefined ? ST.ord.pk[p.id] : p.folder || '');
-async function loadOrd() { if (!CFG.f || !navigator.onLine) return; try { const o = await getJson('_ordnung.json', CFG.f); ST.ord = { pk: {}, order: {}, extra: [], ...(o || {}) }; LS.set('hub-ord', ST.ord); } catch {} }
+const pkName = (p) => (p && ST.ord.names && ST.ord.names[p.id]) || (p && p.name) || '';
+// Papierkorb: was drin ist, ist überall ausgeblendet. Endgültig gelöscht wird nach 5 Tagen von BÖVI am Mac.
+const TRASH_DAYS = 5;
+const trashOf = (type) => (ST.ord.trash || []).filter((t) => t.type === type);
+const inTrashFolder = (f) => !!f && trashOf('folder').some((t) => f === t.ref || f.startsWith(t.ref + '/'));
+const pkHidden = (p) => trashOf('pk').some((t) => t.ref === p.id) || inTrashFolder(folOf(p));
+const arcHidden = (x) => trashOf('arc').some((t) => t.ref === x.id);
+const visPk = () => ((ST.idx && ST.idx.pakete) || []).filter((p) => !pkHidden(p));
+function toTrash(entries) {
+  if (!entries.length) return;
+  const by = meBy().name, at = new Date().toISOString();
+  saveOrd((o) => { o.trash = [...(o.trash || []).filter((t) => !entries.some((e) => e.type === t.type && e.ref === t.ref)), ...entries.map((e) => ({ ...e, by, at }))]; });
+  toast(`${entries.length === 1 ? `„${entries[0].name}“ liegt` : `${entries.length} Sachen liegen`} im Papierkorb (Zahnrad). Nach ${TRASH_DAYS} Tagen endgültig weg.`, 3600);
+}
+const askTrash = (what) => confirm(`${what} in den Papierkorb legen?\n\nDu kannst es ${TRASH_DAYS} Tage lang im Zahnrad-Menü wiederherstellen. Danach ist es endgültig gelöscht.`);
+// Ordnerfarben: eigene Farbe oder Vorschlag nach Name
+const FCOLS = ['#2f7de1', '#22d36b', '#e8641e', '#c77dff', '#e0c341', '#ff5d8f', '#00c2c7', '#9a9a9a'];
+const folderCol = (f) => { const c = ST.ord.colors && ST.ord.colors[f]; if (c === 'none') return ''; if (c) return c; const n = f.split('/').pop().toLowerCase(); return /vorbereit/.test(n) ? '#2f7de1' : /nachbereit/.test(n) ? '#22d36b' : /standard/.test(n) ? '#e8641e' : /einzel/.test(n) ? '#c77dff' : /training/.test(n) ? '#e0c341' : ''; };
+async function loadOrd() { if (!CFG.f || !navigator.onLine) return; try { const o = await getJson('_ordnung.json', CFG.f); ST.ord = { pk: {}, order: {}, extra: [], names: {}, colors: {}, trash: [], ...(o || {}) }; LS.set('hub-ord', ST.ord); } catch {} }
 async function saveOrd(op) {
   await loadOrd(); op(ST.ord); ST.ord.t = new Date().toISOString(); LS.set('hub-ord', ST.ord);
   try { const r = await fetch(api('put', { t: CFG.f, p: '_ordnung.json' }), { method: 'PUT', headers: { 'X-Pw': CFG.pw || '', 'Content-Type': 'application/json' }, body: JSON.stringify(ST.ord) }); if (!r.ok) throw new Error(); }
   catch { toast('Konnte nicht gespeichert werden (offline?)'); }
-  renderList();
+  renderList(); if (!$('#sSet').hidden) renderSettings();
 }
 function allFolders(L) {
   const last = {};
@@ -88,13 +106,14 @@ function allFolders(L) {
   for (const p of L) touch(folOf(p), p.updated);
   for (const [f, t] of Object.entries(ST.ord.order || {})) touch(f, t);
   for (const f of ST.ord.extra || []) touch(f, '');
+  for (const k of Object.keys(last)) if (inTrashFolder(k)) delete last[k];
   return last;
 }
 const pkSort = (a, b) => (ST.psort === 'name' ? String(a.name).localeCompare(String(b.name), 'de', { numeric: true }) : ST.psort === 'datum' ? String(b.name).localeCompare(String(a.name), 'de', { numeric: true }) : String(b.updated || '').localeCompare(String(a.updated || '')));
 async function renderList() {
-  if (ST.view && ST.view !== 'pk') { renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
+  if (ST.view && ST.view !== 'pk') { const sb = $('#selBar'); if (sb) sb.hidden = true; renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
   const el = $('#pkgList');
-  let L = ((ST.idx && ST.idx.pakete) || []).slice();
+  let L = visPk();
   const offl = await offlineSet();
   const nowIso = new Date().toISOString();
   L = L.filter((p) => !p.from || p.from <= nowIso); // „sichtbar ab“ vom Analysten
@@ -105,12 +124,13 @@ async function renderList() {
   const fc = $('#folders'); fc.hidden = false;
   const crumbs = ST.dir ? ST.dir.split('/') : [];
   fc.innerHTML = `<button data-d="" class="${ST.dir ? '' : 'on'}">Alle</button>${crumbs.map((c, i) => `<span class="sep">›</span><button data-d="${esc(crumbs.slice(0, i + 1).join('/'))}" class="${i === crumbs.length - 1 ? 'on' : ''}">${esc(c)}</button>`).join('')}
-    <span class="grow"></span><button id="newDir" title="Neuer Ordner hier">＋ Ordner</button><select id="pSort"><option value="neu">Zuletzt hinzugefügt</option><option value="datum">Datum (Name)</option><option value="name">Name A–Z</option></select>`;
+    <span class="grow"></span><button id="selMode" class="${ST.selMode ? 'on' : ''}">${ST.selMode ? 'Fertig' : 'Auswählen'}</button><button id="newDir" title="Neuer Ordner hier">＋ Ordner</button><select id="pSort"><option value="neu">Zuletzt hinzugefügt</option><option value="datum">Datum (Name)</option><option value="name">Name A–Z</option></select>`;
   fc.querySelector('#pSort').value = ST.psort;
   fc.querySelector('#pSort').onchange = (e) => { ST.psort = e.target.value; LS.set('hub-psort', ST.psort); renderList(); };
   fc.querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => { ST.dir = b.dataset.d; LS.set('hub-dir', ST.dir); renderList(); }));
   fc.querySelector('#newDir').onclick = () => newFolder(ST.dir);
-  if (q) L = L.filter((p) => String(p.name).toLowerCase().includes(q) || folOf(p).toLowerCase().includes(q));
+  fc.querySelector('#selMode').onclick = () => { ST.selMode = !ST.selMode; ST.sel = new Set(); renderList(); };
+  if (q) L = L.filter((p) => pkName(p).toLowerCase().includes(q) || folOf(p).toLowerCase().includes(q));
   if (ST.filt === 'new') L = L.filter((p) => ST.seen[p.id] !== p.updated);
   if (ST.filt === 'offl') L = L.filter((p) => offl.has(p.id));
   if (ST.filt === 'flag') L = L.filter((p) => Object.keys(LS.get('hub-fb:' + p.id, {})).length);
@@ -122,18 +142,53 @@ async function renderList() {
   }
   L.sort(pkSort);
   if (!L.length && !dirs.length) { el.innerHTML = `<div class="empty">${!ST.idx ? 'Lade …' : q || ST.filt !== 'all' ? 'Nichts gefunden.' : ST.dir ? 'Dieser Ordner ist leer.' : 'Noch keine Pakete im Hub.'}</div>`; return; }
-  const cnt = (f) => ((ST.idx && ST.idx.pakete) || []).filter((p) => folOf(p) === f || folOf(p).startsWith(f + '/')).length;
-  el.innerHTML = dirs.map((f) => `<div class="fd" data-f="${esc(f)}"><button class="fdo"><span class="fic">▸</span><b>${esc(f.split('/').pop())}</b><span class="meta">${cnt(f)} Paket${cnt(f) === 1 ? '' : 'e'}</span></button><button class="more" data-fm="${esc(f)}">…</button></div>`).join('') +
+  const cnt = (f) => visPk().filter((p) => folOf(p) === f || folOf(p).startsWith(f + '/')).length;
+  const selK = (k) => (ST.sel.has(k) ? ' sel' : '');
+  el.innerHTML = dirs.map((f) => { const c = folderCol(f); return `<div class="fd${selK('f:' + f)}" data-f="${esc(f)}" style="${c ? `--fc:${c}` : ''}"><button class="fdo">${ST.selMode ? '<span class="ck"></span>' : ''}<span class="fic">${c ? '■' : '▸'}</span><b>${esc(f.split('/').pop())}</b><span class="meta">${cnt(f)} Paket${cnt(f) === 1 ? '' : 'e'}</span></button><button class="more" data-fm="${esc(f)}">…</button></div>`; }).join('') +
     L.map((p) => {
       const nf = Object.keys(LS.get('hub-fb:' + p.id, {})).length;
-      return `<div class="pkw"><button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
-      <span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.clips || 0} Clips · ${fmt(p.dur)} · ${esc(fmtDate(p.updated))}${flat && folOf(p) ? ' · ▸ ' + esc(folOf(p)) : ''}</span>
+      return `<div class="pkw${selK('p:' + p.id)}"><button class="pk" data-p="${esc(p.id)}">${ST.selMode ? '<span class="ck"></span>' : ''}<span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}">${ST.seen[p.id] !== p.updated ? '<span class="tag new">NEU</span>' : ''}</span>
+      <span class="inf"><b>${esc(pkName(p))}</b><span class="meta">${p.clips || 0} Clips · ${fmt(p.dur)} · ${esc(fmtDate(p.updated))}${flat && folOf(p) ? ' · ▸ ' + esc(folOf(p)) : ''}</span>
       <span class="tags">${offl.has(p.id) ? '<span class="tag offl">auf dem Gerät</span>' : ''}${nf ? `<span class="tag fl">⚑ ${nf}</span>` : ''}</span></span></button><button class="more" data-pm="${esc(p.id)}">…</button></div>`;
     }).join('');
-  el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
-  el.querySelectorAll('.fdo').forEach((b) => (b.onclick = () => { ST.dir = b.parentElement.dataset.f; LS.set('hub-dir', ST.dir); renderList(); }));
-  el.querySelectorAll('[data-fm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const f = b.dataset.fm; menuBelow(b, [{ label: 'Umbenennen', fn: () => renameFolder(f) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${f.split('/').pop()}“ verschieben nach`, (d) => moveFolder(f, d), f) }, { label: 'Neuer Ordner darin', fn: () => newFolder(f) }]); }));
-  el.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.pm, pk = ((ST.idx && ST.idx.pakete) || []).find((x) => x.id === id); menuBelow(b, [{ label: 'Verschieben nach …', fn: () => pickFolder(`„${pk ? pk.name : ''}“ verschieben nach`, (d) => saveOrd((o) => { o.pk[id] = d; if (d) o.order[d] = new Date().toISOString(); })) }]); }));
+  const tog = (k) => { if (ST.sel.has(k)) ST.sel.delete(k); else ST.sel.add(k); renderList(); };
+  el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => (ST.selMode ? tog('p:' + b.dataset.p) : openPkg(b.dataset.p))));
+  el.querySelectorAll('.fdo').forEach((b) => (b.onclick = () => { if (ST.selMode) return tog('f:' + b.parentElement.dataset.f); ST.dir = b.parentElement.dataset.f; LS.set('hub-dir', ST.dir); renderList(); }));
+  el.querySelectorAll('[data-fm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const f = b.dataset.fm, nm = f.split('/').pop(); menuBelow(b, [{ label: 'Umbenennen', fn: () => renameFolder(f) }, { label: 'Farbe …', fn: () => pickColor(f) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => moveFolder(f, d), f) }, { label: 'Neuer Ordner darin', fn: () => newFolder(f) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`Ordner „${nm}“ mit ${cnt(f)} Paket(en)`)) toTrash([{ type: 'folder', ref: f, name: nm }]); } }]); }));
+  el.querySelectorAll('[data-pm]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.pm, pk = pkgById(id), nm = pkName(pk); menuBelow(b, [{ label: 'Umbenennen', fn: () => renamePkg(id) }, { label: 'Verschieben nach …', fn: () => pickFolder(`„${nm}“ verschieben nach`, (d) => saveOrd((o) => { o.pk[id] = d; if (d) o.order[d] = new Date().toISOString(); })) }, { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`„${nm}“`)) toTrash([{ type: 'pk', ref: id, name: nm }]); } }]); }));
+  selBar();
+}
+// Mehrfachauswahl: unten eine Leiste mit Verschieben und Papierkorb
+function selBar() {
+  let b = $('#selBar'); if (!b) { b = document.createElement('div'); b.id = 'selBar'; document.body.appendChild(b); }
+  const on = ST.selMode && !$('#sList').hidden && (ST.view === 'pk');
+  b.hidden = !on; if (!on) return;
+  const n = ST.sel.size;
+  b.innerHTML = `<b>${n} ausgewählt</b><span class="grow"></span><button id="sbMove" ${n ? '' : 'disabled'}>Verschieben nach …</button><button id="sbTrash" class="danger" ${n ? '' : 'disabled'}>In den Papierkorb</button><button id="sbDone">Fertig</button>`;
+  $('#sbDone').onclick = () => { ST.selMode = false; ST.sel = new Set(); renderList(); };
+  $('#sbMove').onclick = () => pickFolder(`${n} Sache(n) verschieben nach`, (d) => {
+    const sel = [...ST.sel], fs = sel.filter((k) => k.startsWith('f:')).map((k) => k.slice(2));
+    if (fs.some((f) => d === f || d.startsWith(f + '/'))) return toast('Ein Ordner kann nicht in sich selbst');
+    saveOrd((o) => { for (const k of sel) { if (k.startsWith('p:')) o.pk[k.slice(2)] = d; } for (const f of fs) { const to = (d ? d + '/' : '') + f.split('/').pop(); if (to !== f) remapFolder(o, f, to); } if (d) o.order[d] = new Date().toISOString(); });
+    ST.sel = new Set();
+  });
+  $('#sbTrash').onclick = () => {
+    if (!askTrash(`${n} Sache(n)`)) return;
+    toTrash([...ST.sel].map((k) => (k.startsWith('f:') ? { type: 'folder', ref: k.slice(2), name: k.slice(2).split('/').pop() } : { type: 'pk', ref: k.slice(2), name: pkName(pkgById(k.slice(2))) })));
+    ST.sel = new Set(); ST.selMode = false;
+  };
+}
+function renamePkg(id) {
+  const p = pkgById(id); const n = String(prompt('Neuer Name', pkName(p)) || '').trim().slice(0, 120); if (!n || n === pkName(p)) return;
+  saveOrd((o) => { o.names = o.names || {}; if (p && n === p.name) delete o.names[id]; else o.names[id] = n; });
+}
+function pickColor(f) {
+  $('#pickTitle').textContent = `Farbe für „${f.split('/').pop()}“`;
+  $('#pickList').innerHTML = `<div class="cols">${FCOLS.map((c) => `<button data-c="${c}" style="background:${c}"></button>`).join('')}<button data-c="" class="nocol">ohne</button></div>`;
+  const D = $('#pickDlg'); D.hidden = false; $('#pickNew').hidden = true;
+  const close = () => { D.hidden = true; $('#pickNew').hidden = false; };
+  $('#pickList').querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => { close(); saveOrd((o) => { o.colors = o.colors || {}; if (b.dataset.c) o.colors[f] = b.dataset.c; else o.colors[f] = 'none'; }); }));
+  $('#pickCan').onclick = close;
 }
 // Menü unter dem Knopf (in Listen oben ist sonst kein Platz)
 function menuBelow(anchor, items) {
@@ -150,8 +205,10 @@ function newFolder(parent) {
 function remapFolder(o, from, to) {
   const re = (f) => (f === from ? to : f && f.startsWith(from + '/') ? to + f.slice(from.length) : f);
   for (const p of (ST.idx && ST.idx.pakete) || []) { const cur = o.pk[p.id] !== undefined ? o.pk[p.id] : p.folder || ''; const nf = re(cur); if (nf !== cur) o.pk[p.id] = nf; }
+  o.trash = (o.trash || []).map((t) => (t.type === 'folder' ? { ...t, ref: re(t.ref) } : t));
   o.extra = [...new Set((o.extra || []).map(re).concat([to]))];
   const ord = {}; for (const [k, v] of Object.entries(o.order || {})) ord[re(k)] = v; ord[to] = new Date().toISOString(); o.order = ord;
+  const cols = {}; for (const [k, v] of Object.entries(o.colors || {})) cols[re(k)] = v; o.colors = cols;
 }
 function renameFolder(f) {
   const n = cleanName(prompt('Neuer Name', f.split('/').pop())); if (!n || n === f.split('/').pop()) return;
@@ -168,8 +225,9 @@ function moveFolder(f, dest) {
 function pickFolder(title, cb, self) {
   const last = allFolders((ST.idx && ST.idx.pakete) || []);
   const list = ['', ...Object.keys(last).filter((f) => !self || (f !== self && !f.startsWith(self + '/'))).sort((x, y) => x.localeCompare(y, 'de'))];
+  $('#pickNew').hidden = false;
   $('#pickTitle').textContent = title;
-  $('#pickList').innerHTML = list.map((f) => `<button data-f="${esc(f)}" style="padding-left:${12 + (f ? f.split('/').length - 1 : 0) * 18}px">${f ? '▸ ' + esc(f.split('/').pop()) : 'Oberste Ebene (kein Ordner)'}</button>`).join('');
+  $('#pickList').innerHTML = list.map((f) => { const c = f && folderCol(f); return `<button data-f="${esc(f)}" style="padding-left:${12 + (f ? f.split('/').length - 1 : 0) * 18}px">${f ? `<span style="color:${c || 'var(--cur)'}">${c ? '■' : '▸'}</span> ` + esc(f.split('/').pop()) : 'Oberste Ebene (kein Ordner)'}</button>`; }).join('');
   const D = $('#pickDlg'); D.hidden = false;
   const close = () => { D.hidden = true; };
   $('#pickList').querySelectorAll('button').forEach((b) => (b.onclick = () => { close(); cb(b.dataset.f); }));
@@ -197,7 +255,7 @@ function setView(v) {
   if (!ST.arc) loadArc(); else { renderView(); loadArc(true); }
 }
 function arcItems() {
-  let L = ((ST.arc && ST.arc.items) || []).slice();
+  let L = ((ST.arc && ST.arc.items) || []).filter((x) => !arcHidden(x));
   if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
   return L;
 }
@@ -225,16 +283,18 @@ ST.asort = LS.get('hub-asort', 'neu');
 const ymdOf = (x) => { const d = /(\d{2})\.(\d{2})\.(\d{4})/.exec(x.datum || ''); return d ? d[3] + d[2] + d[1] : ''; };
 function arcCard(x) {
   const open = ST.open['a:' + x.id];
-  return `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
+  return `<div class="arc${open ? ' open' : ''}" data-a="${esc(x.id)}"><button class="more amore" data-am="${esc(x.id)}">…</button><button class="ah"><span class="tag art">${esc(x.typ === 'spiel-xml' ? 'XML' : x.art || 'Organiser')}</span><b>${esc(x.name)}</b>
       <span class="meta">${esc(x.datum || '')}${x.teilenMit ? ' · ' + esc(ARC_SHARE[x.teilenMit] || x.teilenMit) : ''} · ${mb(x.bytes || 0)}</span></button>
       ${open ? `<div class="ab">${x.worum ? `<p class="wo">${esc(x.worum)}</p>` : ''}<p class="dim">${x.spiel ? esc(x.spiel) + ' · ' : ''}Hochgeladen ${esc(fmtDate(x.hochgeladen))}${x.von ? ' von ' + esc(x.von) : ''}</p>
         <div class="files">${(x.files || []).filter((f) => !/steckbrief\.json$/.test(f.name)).map((f) => `<a href="${esc(arcUrl(x, f.name))}" target="_blank" rel="noopener" download="${esc(f.name.split('/').pop())}"><span>${esc(f.name)}</span><small>${mb(f.size)}</small></a>`).join('')}
-        ${(x.pakete || []).filter((k) => pkgById(k.id)).map((k) => `<button class="pkl" data-open="${esc(k.id)}"><span>▶ ${esc(k.name)}</span><small>${k.kind === 'video' ? 'Gesamtvideo' : 'Paket ansehen'}</small></button>`).join('')}</div></div>` : ''}</div>`;
+        ${(x.pakete || []).filter((k) => pkgVis(k.id)).map((k) => `<button class="pkl" data-open="${esc(k.id)}"><span>▶ ${esc(pkName(pkgVis(k.id)))}</span><small>${k.kind === 'video' ? 'Gesamtvideo' : 'Paket ansehen'}</small></button>`).join('')}</div></div>` : ''}</div>`;
 }
 const pkgById = (id) => ((ST.idx && ST.idx.pakete) || []).find((p) => p.id === id);
+const pkgVis = (id) => { const p = pkgById(id); return p && !pkHidden(p) ? p : null; };
 function wireArc(el, rerender) {
   el.querySelectorAll('.arc .ah').forEach((b) => (b.onclick = () => { const id = b.parentElement.dataset.a; ST.open['a:' + id] = !ST.open['a:' + id]; rerender(); }));
   el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openPkg(b.dataset.open)));
+  el.querySelectorAll('[data-am]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.am); if (!x) return; menuBelow(b, [{ label: 'In den Papierkorb', fn: () => { if (askTrash(`„${x.name}“`)) toTrash([{ type: 'arc', ref: x.id, name: x.name }]); } }]); }));
 }
 function renderArc() {
   const el = $('#pkgList'), S = ST.asort;
@@ -258,12 +318,13 @@ function renderXml() {
   if (!L.length) { const pend = xmlPending(); el.innerHTML = (pend.length ? `<div class="xpend"><b>Wartet auf Einsortieren</b>${pend.map((x) => `<div>${esc(x.name)}</div>`).join('')}</div>` : '') + `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch keine Spiel-XML im Archiv. Mit „＋ XML hochladen“ kannst du eigene oder alte dazunehmen.'}</div>`; return; }
   const pend = xmlPending();
   el.innerHTML = (pend.length ? `<div class="xpend"><b>Wartet auf Einsortieren</b><span class="dim"> · BÖVI am Mac sortiert sie ins richtige Spiel ein</span>${pend.map((x) => `<div>${esc(x.name)}</div>`).join('')}</div>` : '') + `<div class="xbar"><label><input type="checkbox" id="xAll" ${ST.xsel.size === L.length ? 'checked' : ''}> Alle markieren</label><span class="grow"></span>
-      <button class="big" id="xSel" ${ST.xsel.size ? '' : 'disabled'}>Markierte laden${ST.xsel.size ? ` (${ST.xsel.size})` : ''}</button><button class="big" id="xAllDl">Alle laden (${L.length})</button></div>` +
+      <button class="danger" id="xDel" ${ST.xsel.size ? '' : 'disabled'}>In den Papierkorb</button><button class="big" id="xSel" ${ST.xsel.size ? '' : 'disabled'}>Markierte laden${ST.xsel.size ? ` (${ST.xsel.size})` : ''}</button><button class="big" id="xAllDl">Alle laden (${L.length})</button></div>` +
     L.map((x) => `<label class="xr"><input type="checkbox" data-x="${esc(x.id)}" ${ST.xsel.has(x.id) ? 'checked' : ''}><b>${esc(x.name)}</b><span class="meta">${esc(x.datum || '')}${x.ergebnis ? ' · ' + esc(x.ergebnis) : ''}</span></label>`).join('');
   el.querySelectorAll('[data-x]').forEach((c) => (c.onchange = () => { if (c.checked) ST.xsel.add(c.dataset.x); else ST.xsel.delete(c.dataset.x); renderXml(); }));
   $('#xAll').onchange = (e) => { ST.xsel = new Set(e.target.checked ? L.map((x) => x.id) : []); renderXml(); };
   $('#xSel').onclick = () => xmlDownload(L.filter((x) => ST.xsel.has(x.id)));
   $('#xAllDl').onclick = () => xmlDownload(L);
+  $('#xDel').onclick = () => { const sel = L.filter((x) => ST.xsel.has(x.id)); if (!sel.length || !askTrash(`${sel.length} XML`)) return; toTrash(sel.map((x) => ({ type: 'arc', ref: x.id, name: x.name }))); ST.xsel = new Set(); };
 }
 async function xmlDownload(list) {
   if (!list.length) return;
@@ -319,12 +380,12 @@ const seasonOf = (y, mo) => { if (!y) return ''; const s = mo >= 7 ? y : y - 1; 
 function gameList() {
   const G = new Map();
   const get = (spiel, saison) => { if (!spiel) return null; let g = G.get(spiel); if (!g) { const y = +spiel.slice(0, 4), mo = +spiel.slice(4, 6); G.set(spiel, (g = { spiel, saison: saison || seasonOf(y, mo), xml: [], arc: [], pk: [], ergebnis: '', gegner: '', datum: '' })); } if (saison && !g.saison) g.saison = saison; return g; };
-  for (const x of (ST.arc && ST.arc.items) || []) {
+  for (const x of ((ST.arc && ST.arc.items) || []).filter((y) => !arcHidden(y))) {
     const g = get(x.spiel, x.saison); if (!g) continue;
     (x.typ === 'spiel-xml' ? g.xml : g.arc).push(x);
     if (x.ergebnis && !g.ergebnis) g.ergebnis = x.ergebnis; if (x.gegner && !g.gegner) g.gegner = x.gegner; if (x.datum && !g.datum) g.datum = x.datum;
   }
-  for (const p of (ST.idx && ST.idx.pakete) || []) {
+  for (const p of visPk()) {
     const k = p.spiel ? { spiel: p.spiel } : keyOfName(p.name); if (!k) continue;
     const g = get(k.spiel, p.saison); if (g) g.pk.push(p);
   }
@@ -348,7 +409,7 @@ function renderGame(key) {
   if (!g) { ST.game = null; return renderGames(); }
   const sec = (t, inner) => `<div class="gsec"><div class="ghead">${t}</div>${inner}</div>`;
   const xml = g.xml.length ? g.xml.sort((a, b) => String(b.hochgeladen).localeCompare(String(a.hochgeladen))).map(arcCard).join('') : '<div class="dim gnone">Keine XML</div>';
-  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(p.name)}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span></button>`).join('') : '<div class="dim gnone">Keine Pakete</div>';
+  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(pkName(p))}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span></button>`).join('') : '<div class="dim gnone">Keine Pakete</div>';
   const arc = g.arc.length ? g.arc.sort((a, b) => String(a.art).localeCompare(String(b.art))).map(arcCard).join('') : '<div class="dim gnone">Nichts im Archiv</div>';
   el.innerHTML = `<div class="ghero"><button class="back2" id="gBack">‹ Alle Spiele</button><h2>${esc(g.spiel)}</h2><div class="meta">${[g.datum, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div></div>`
     + sec('Pakete zum Ansehen', `<div class="ggrid">${pk}</div>`) + sec('XML', `<div class="ggrid">${xml}</div>`) + sec('Archiv', `<div class="ggrid">${arc}</div>`);
@@ -411,7 +472,7 @@ async function openPkg(id) {
   if (ST.seen[id] !== ST.man.updated) { ST.seen[id] = ST.man.updated; LS.set('hub-seen', ST.seen); }
   LS.set('hub-lastpkg', id); LS.set('hub-lastpkgname', ST.man.name); devPing(true);
   LS.set('hub-seenat:' + id, new Date().toISOString()); LS.set('hub-fbdirty:' + id, true); setTimeout(fbFlush, 400);
-  $('#pName').textContent = ST.man.name;
+  $('#pName').textContent = pkName(pkgById(ST.pkg)) || ST.man.name;
   renderTl(); updOfflineBtn(); updModeBtns();
   const all = clipsAll(); if (all[0]) selectClip(all[0].c.id, false);
 }
@@ -742,12 +803,34 @@ async function openSettings() {
   show('sSet'); renderSettings();
 }
 function seg(id, opts, cur) { return `<div class="seg" data-s="${id}">${opts.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(cur) === String(v) ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`; }
+function trashHtml() {
+  const T = (ST.ord.trash || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  if (!T.length) return '<p class="hint">Leer. Gelöschtes bleibt hier 5 Tage, dann ist es endgültig weg.</p>';
+  const lab = { pk: 'Paket', folder: 'Ordner', arc: 'Archiv' };
+  return T.map((t) => {
+    const left = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - new Date(t.at).getTime()) / 86400000));
+    return `<div class="tr" data-t="${esc(t.type + '|' + t.ref)}"><div class="trn"><span class="tag art">${lab[t.type] || ''}</span><b>${esc(t.name || t.ref)}</b>
+      <span class="meta">gelöscht ${esc(fmtDate(t.at))}${t.by ? ' von ' + esc(t.by) : ''} · ${t.now ? 'wird beim nächsten Start von BÖVI endgültig gelöscht' : `noch ${left} Tag${left === 1 ? '' : 'e'}`}</span></div>
+      <button data-tr="back">Wiederherstellen</button>${t.now ? '' : '<button data-tr="now" class="danger">Endgültig löschen</button>'}</div>`;
+  }).join('') + '<p class="hint">Endgültig gelöscht wird von BÖVI am Mac (die App selbst darf in der Cloud nichts löschen). Ist der Mac aus, passiert es beim nächsten Start.</p>';
+}
+function wireTrash() {
+  const c = $('#trashCard'); if (!c) return;
+  c.querySelectorAll('[data-tr]').forEach((b) => (b.onclick = () => {
+    const [type, ref] = b.closest('[data-t]').dataset.t.split(/\|(.*)/s);
+    if (b.dataset.tr === 'back') saveOrd((o) => { o.trash = (o.trash || []).filter((t) => !(t.type === type && t.ref === ref)); });
+    else if (confirm('Endgültig löschen? Das lässt sich nicht rückgängig machen.')) saveOrd((o) => { for (const t of o.trash || []) if (t.type === type && t.ref === ref) t.now = true; });
+  }));
+}
 async function renderSettings() {
   const me = ST.me || {}, light = document.documentElement.classList.contains('light');
   let use = '';
   try { const e = await navigator.storage.estimate(); use = (e.usage / 1048576 > 1024 ? (e.usage / 1073741824).toFixed(1) + ' GB' : Math.round(e.usage / 1048576) + ' MB'); } catch {}
   const offl = await offlineSet();
+  await loadOrd();
   $('#setBody').innerHTML = `
+    <h3>Papierkorb</h3>
+    <div class="card" id="trashCard">${trashHtml()}</div>
     <h3>Ich</h3>
     <div class="card"><label>Name<input id="sName" value="${esc(me.name || '')}" placeholder="z.B. Marvin" autocomplete="name"></label>
       <label>Kürzel<input id="sKz" value="${esc(me.kz || '')}" placeholder="${esc(kzOf(me.name))}" maxlength="3" autocapitalize="characters"></label>
@@ -778,6 +861,7 @@ async function renderSettings() {
     devPing(true); toast('Gespeichert', 900);
   };
   $('#sName').onchange = saveMe; $('#sKz').onchange = saveMe;
+  wireTrash();
   document.querySelectorAll('#setBody .seg').forEach((sg) => sg.querySelectorAll('button').forEach((b) => (b.onclick = () => {
     const v = b.dataset.v, k = sg.dataset.s;
     sg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
