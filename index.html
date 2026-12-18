@@ -109,7 +109,22 @@
 <div id="dlDlg" class="dlg" hidden><div class="dlgc"><b id="dlTitle"></b><div id="dlList" class="dll"></div><div class="row"><button class="big" id="dlAll">Alle laden</button><span class="grow"></span><button class="ghost" id="dlClose">Schließen</button></div></div></div>
 <div id="pickDlg" class="dlg" hidden><div class="dlgc"><b id="pickTitle"></b><div id="pickList" class="pick"></div><div class="row"><button class="ghost" id="pickNew">＋ Neuer Ordner</button><span class="grow"></span><button class="ghost" id="pickCan">Abbrechen</button></div></div></div>
 <input type="file" id="xmlIn" accept=".xml,text/xml,application/xml" multiple hidden>
+<input type="file" id="fileIn" multiple hidden>
+<input type="file" id="dirIn" webkitdirectory multiple hidden>
+<!-- Spiel wählen -->
+<div id="gpDlg" class="dlg" hidden><div class="dlgc"><b id="gpTitle"></b><input id="gpQ" type="search" placeholder="Spiel suchen …" autocomplete="off"><div id="gpList" class="pick"></div><div class="row"><button class="ghost" id="gpNew">＋ Neues Spiel</button><button class="ghost" id="gpNone">Keinem Spiel</button><span class="grow"></span><button class="ghost" id="gpCan">Abbrechen</button></div></div></div>
+<!-- Hochladen vorbereiten -->
+<div id="upDlg" class="dlg" hidden><div class="dlgc upc"><b id="upTitle"></b><div class="dim" id="upSum"></div><div id="upList" class="upl"></div>
+  <input id="upNote" placeholder="Notiz für alle Dateien (optional)" autocomplete="off">
+  <div class="row"><button class="ghost" id="upAllG">Spiel für alle ohne Spiel …</button><span class="grow"></span><button class="ghost" id="upCan">Abbrechen</button><button class="big" id="upGo">Hochladen</button></div></div></div>
+<!-- Warteschlange -->
+<div id="upQ" hidden><div id="uqHead"></div><div class="uqbar"><i id="uqBar"></i></div><div id="uqList"></div></div>
+<!-- Vorschau -->
+<div id="pvDlg" class="dlg" hidden><div class="dlgc pvc"><div class="row"><b id="pvTitle"></b><span class="grow"></span><a class="btn" id="pvOpen" target="_blank" rel="noopener">Neuer Tab</a><button id="pvDl">⬇ Herunterladen</button><button class="ghost" id="pvClose">Schließen</button></div><p class="fnote" id="pvNote" hidden></p><div id="pvBody"></div></div></div>
+<!-- Ziehen und Ablegen -->
+<div id="dropZ" hidden><div id="dropTxt"></div></div>
 <div id="toast" hidden></div>
+<script src="hub-files.js"></script>
 <script src="hub.js"></script>
 </body>
 </html>
