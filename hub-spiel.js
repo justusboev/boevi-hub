@@ -19,7 +19,7 @@ const gid = (key) => { const g = gameParse(key); return g && g.opp ? g.id : Stri
 const gNice = (key) => { const g = gameParse(key); return g && g.home ? g.key : String(key || ''); };
 function keyOfName(name) { const g = gameParse(name); return g && g.home ? { spiel: g.key } : null; }
 // zu welchem Spiel gehört ein Archiv-Eintrag / ein Video (vor „von Hand“)
-const arcAuto = (x) => (x.typ === 'spiel-xml' || GAME_ARTS.includes(artNorm(x.art, x.name)) ? x.spiel || '' : '');
+const arcAuto = (x) => (x.typ === 'spiel-xml' || x.typ === 'spiel-video' || GAME_ARTS.includes(artNorm(x.art, x.name)) ? x.spiel || '' : '');
 const pkAuto = (p) => { if (p.art && !GAME_ARTS.includes(artNorm(p.art, p.name))) return ''; return p.spiel || (keyOfName(p.name) || {}).spiel || ''; };
 const arcGame = (x) => gKey('a:' + x.id, arcAuto(x));
 const pkGame = (p) => gKey('p:' + p.id, pkAuto(p));
@@ -29,14 +29,14 @@ function gameList() {
   const get = (key, saison, prio) => {
     if (!key) return null; const id = gid(key), nice = gNice(key);
     let g = G.get(id);
-    if (!g) { const p = gameParse(key) || {}; G.set(id, (g = { id, spiel: nice, prio, ymd: p.ymd || '', home: p.home || '', away: p.away || '', opp: p.opp || '', saison: saison || ymdSeason(p.ymd), xml: [], arc: [], pk: [], files: [], merged: [], ergebnis: '', gegner: '', datum: '' })); }
+    if (!g) { const p = gameParse(key) || {}; G.set(id, (g = { id, spiel: nice, prio, ymd: p.ymd || '', home: p.home || '', away: p.away || '', opp: p.opp || '', saison: saison || ymdSeason(p.ymd), xml: [], arc: [], pk: [], files: [], vids: [], merged: [], ergebnis: '', gegner: '', datum: '' })); }
     else if (prio < g.prio) { const p = gameParse(key) || {}; g.spiel = nice; g.prio = prio; if (p.home) { g.home = p.home; g.away = p.away; } } // Name aus der XML gewinnt
     if (saison && !g.saison) g.saison = saison;
     return g;
   };
   for (const x of ((ST.arc && ST.arc.items) || []).filter((y) => !arcHidden(y))) {
     const g = get(arcGame(x), x.saison, x.typ === 'spiel-xml' ? 0 : 1); if (!g) continue;
-    (x.typ === 'spiel-xml' ? g.xml : g.arc).push(x);
+    (x.typ === 'spiel-xml' ? g.xml : x.typ === 'spiel-video' ? g.vids : g.arc).push(x);
     if (x.ergebnis && !g.ergebnis) g.ergebnis = x.ergebnis;
   }
   for (const p of visPk()) { const g = get(pkGame(p), p.saison, 2); if (g) g.pk.push(p); }
@@ -48,7 +48,7 @@ function gameList() {
 const findGame = (k, L = gameList()) => L.find((g) => g.id === k || g.spiel === k) || L.find((g) => g.id === gid(k));
 
 // ---------------------------------------------------------------- Spiele: Logos der Gegner -> Gegner -> Spiel
-const logoImg = (k, cls = 'lg') => { const c = clubOf(k); return c && c.logo ? `<img class="${cls}" src="logos/${c.logo}.png" alt="" loading="lazy">` : `<span class="${cls} lgx">${esc(String(k || '?').slice(0, 4))}</span>`; };
+const logoImg = (k, cls = 'lg') => { const c = clubOf(k); if (c && c.url) return `<img class="${cls}" src="${esc(c.url)}" alt="" loading="lazy">`; return c && c.logo ? `<img class="${cls}" src="logos/${c.logo}.png" alt="" loading="lazy">` : `<span class="${cls} lgx">${esc(String(k || '?').slice(0, 4))}</span>`; };
 function gamesFiltered() {
   const F = ST.af, q = ST.q.trim().toLowerCase();
   return gameList().filter((g) => (!F.s || g.saison === F.s) && (!q || [g.spiel, clubName(g.opp), g.ergebnis, ...g.merged].join(' ').toLowerCase().includes(q)))
@@ -63,9 +63,10 @@ function renderGames() {
   if (ST.gmode === 'list') { gamesOverview(L, el); wireGmode(); return; }
   const by = new Map(); for (const g of L) { const k = g.opp || ''; if (!by.has(k)) by.set(k, []); by.get(k).push(g); }
   const opps = [...by.keys()].sort((a, b) => (a ? 0 : 1) - (b ? 0 : 1) || clubName(a).localeCompare(clubName(b), 'de'));
-  el.innerHTML = gBar() + (opps.length ? `<div class="logos">${opps.map((k) => { const n = by.get(k).length; return `<button class="club" data-o="${esc(k)}">${k ? logoImg(k) : '<span class="lg lgx">?</span>'}<b>${esc(k ? clubName(k) : 'Unbekannt')}</b><span class="meta">${n} Spiel${n === 1 ? '' : 'e'}</span></button>`; }).join('')}</div>` : '<div class="empty">Noch keine Spiele. Sie entstehen aus XML, Videos und Archiv (Vorbereitung, Standards, Analyse).</div>');
+  el.innerHTML = gBar() + (opps.length ? `<div class="logos">${opps.map((k) => { const n = by.get(k).length; return `<div class="clubw"><button class="club" data-o="${esc(k)}">${k ? logoImg(k) : '<span class="lg lgx">?</span>'}<b>${esc(k ? clubName(k) : 'Unbekannt')}</b><span class="meta">${n} Spiel${n === 1 ? '' : 'e'}</span></button>${k && !clubOf(k) && CFG.f ? `<button class="newclub" data-nc="${esc(k)}">＋ Verein anlegen</button>` : ''}</div>`; }).join('')}</div>` : '<div class="empty">Noch keine Spiele. Sie entstehen aus XML, Videos und Archiv (Vorbereitung, Standards, Analyse).</div>');
   wireGmode();
   el.querySelectorAll('.club').forEach((b) => (b.onclick = () => { ST.opp = b.dataset.o; renderView(); el.scrollTop = 0; }));
+  el.querySelectorAll('[data-nc]').forEach((b) => (b.onclick = () => editClub('', b.dataset.nc)));
 }
 const gBar = () => `<div class="gbar"><div class="seg2"><button data-gm="logos" class="${ST.gmode === 'logos' ? 'on' : ''}">Mannschaften</button><button data-gm="list" class="${ST.gmode === 'list' ? 'on' : ''}">Liste</button></div><span class="grow"></span>${CFG.f ? upButtons() : ''}${ST.gmode === 'list' ? `<button id="gSel" class="${ST.gsel ? 'on' : ''}">${ST.gsel ? 'Fertig' : 'Auswählen'}</button>` : ''}</div>`;
 function wireGmode() {
@@ -98,8 +99,9 @@ function renderGame(key) {
     <div class="meta">${[g.datum, ha, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div></div></div>
     ${g.merged.length ? `<div class="merged">Zusammengefasst aus: ${g.merged.map((m) => `<span>${esc(m)} <button data-unm="${esc(m)}" title="Wieder trennen">trennen</button></span>`).join('')}</div>` : ''}
     <div class="gact"><button id="gDl">⬇ Alles herunterladen</button><button id="gLink">Link kopieren</button><button id="gMrg">Mit anderem Spiel zusammenfassen …</button>${CFG.f ? '<button id="gUp">＋ Dateien</button>' : ''}</div></div>`
-    + sec('Videos', `<div class="ggrid">${pk}</div>`) + sec('Dateien', `<div class="ggrid">${fl}</div>`)
+    + scenesPanel(g) + sec('Videos', `<div class="ggrid">${pk}</div>`) + sec('Dateien', `<div class="ggrid">${fl}</div>`)
     + sec('XML', g.xml.length ? arcTable(g.xml.map(rowOfArc), { mini: true }) : '<div class="dim gnone">Keine XML</div>')
+    + (g.vids.length ? sec('Spielvideo', arcTable(g.vids.map(rowOfArc), { mini: true })) : '')
     + sec('Archiv', g.arc.length ? arcTable(g.arc.map(rowOfArc), { mini: true }) : '<div class="dim gnone">Nichts im Archiv</div>');
   $('#gBack').onclick = () => { ST.game = null; renderView(); };
   $('#gDl').onclick = () => dlGame(g); $('#gLink').onclick = () => shareLink('g', g.spiel);
@@ -109,7 +111,7 @@ function renderGame(key) {
   el.querySelectorAll('[data-gdl]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); dlPkg(b.dataset.gdl); }));
   el.querySelectorAll('[data-gmv]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.gmv; pickGame(`„${pkName(pkgById(id))}“ gehört zu`, (k) => gAssign(['p:' + id], k), { none: true }); }));
   el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
-  wireFiles(el); wireArcTable(el, () => renderGame(key));
+  wireFiles(el); wireArcTable(el, () => renderGame(key)); wireScenes(g);
 }
 
 // ---------------------------------------------------------------- Archiv: Tabelle
@@ -117,8 +119,8 @@ function renderGame(key) {
 const typOfName = (n) => { const k = fKind(n), e = fExt(n); return k === 'video' ? 'Video' : k === 'pdf' ? 'PDF' : k === 'bild' ? 'Bild' : e === 'xml' ? 'XML' : e === 'zip' ? 'ZIP' : 'Datei'; };
 const TYPS = ['Organiser', 'XML', 'PDF', 'Video', 'Bild', 'ZIP', 'Datei'];
 function rowOfArc(x) {
-  const g = arcGame(x), p = gameParse(g || x.spiel || x.name) || {}, art = x.typ === 'spiel-xml' ? 'Spiel' : artNorm(x.art, x.name) || 'Sonstiges';
-  return { k: 'a', id: x.id, name: x.name, typ: x.typ === 'spiel-xml' ? 'XML' : 'Organiser', art, spieler: x.spieler || '', game: g, opp: p.opp || x.gegner || '', ymd: normDate(x.datum) || p.ymd || normDate(x.name), saison: x.saison || ymdSeason(p.ymd), size: x.bytes || 0, at: x.hochgeladen || '', by: x.von || '', share: x.teilenMit || '', x };
+  const g = arcGame(x), p = gameParse(g || x.spiel || x.name) || {}, art = x.typ === 'spiel-xml' || x.typ === 'spiel-video' ? 'Spiel' : artNorm(x.art, x.name) || 'Sonstiges';
+  return { k: 'a', id: x.id, name: x.name, typ: x.typ === 'spiel-xml' ? 'XML' : x.typ === 'spiel-video' ? 'Video' : 'Organiser', art, spieler: x.spieler || '', game: g, opp: p.opp || x.gegner || '', ymd: normDate(x.datum) || p.ymd || normDate(x.name), saison: x.saison || ymdSeason(p.ymd), size: x.bytes || 0, at: x.hochgeladen || '', by: x.von || '', share: x.teilenMit || '', x };
 }
 function rowOfFile(f) {
   const g = gKey('d:' + f.id, f.game), p = gameParse(g || f.name) || {};

@@ -38,7 +38,7 @@
     <button class="tb" id="btnReload" title="Neu laden"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5"/></svg></button>
     <button class="tb" id="btnSet" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg></button>
   </header>
-  <div class="views" id="views"><button data-v="pk">Videos<i></i></button><button data-v="game">Spiel<i></i></button><button data-v="arc">Archiv<i></i></button><button data-v="xml">XML<i></i></button><span class="grow"></span><button class="lay" id="layBtn"></button></div>
+  <div class="views" id="views"><button data-v="pk">Videos<i></i></button><button data-v="game">Spiel<i></i></button><button data-v="arc">Archiv<i></i></button><button data-v="xml">XML<i></i></button><button data-v="pl">Spieler<i></i></button><span class="grow"></span><button class="lay" id="layBtn"></button></div>
   <div class="filters">
     <input id="q" type="search" placeholder="Suchen …" autocomplete="off">
     <div class="arcbar" id="arcBar" hidden></div>
@@ -64,6 +64,7 @@
   <div class="vcol">
   <div class="stage" id="stage">
     <video id="vid" playsinline webkit-playsinline preload="auto"></video>
+    <video id="vidPre" playsinline webkit-playsinline muted preload="auto" hidden></video>
     <button class="zoomb" id="zoomB" hidden title="Zoom zurücksetzen"></button>
     <div class="lower" id="lower"></div>
     <div class="vmsg" id="vmsg" hidden></div>
@@ -122,11 +123,17 @@
 <!-- Vorschau -->
 <div id="pvDlg" class="dlg" hidden><div class="dlgc pvc"><div class="row"><b id="pvTitle"></b><span class="grow"></span><a class="btn" id="pvOpen" target="_blank" rel="noopener">Neuer Tab</a><button id="pvDl">⬇ Herunterladen</button><button class="ghost" id="pvClose">Schließen</button></div><p class="fnote" id="pvNote" hidden></p><div id="pvBody"></div></div></div>
 <!-- Ziehen und Ablegen -->
+<!-- Verein / Spieler bearbeiten -->
+<div id="edDlg" class="dlg" hidden><div class="dlgc"><b id="edTitle"></b><label class="edf"><span>Name</span><input id="edName" autocomplete="off"></label><label class="edf"><span id="edKzL"></span><input id="edKz" autocomplete="off"></label>
+  <div class="edimg"><div id="edImgP"></div><label class="btn">Bild wählen …<input type="file" id="edFile" accept="image/*" hidden></label></div>
+  <label class="edf row" id="edHide"><input type="checkbox" id="edHideC"> Ausblenden (z.B. nicht mehr im Kader)</label>
+  <div class="row"><span class="grow"></span><button class="ghost" id="edCan">Abbrechen</button><button class="big" id="edOk">Speichern</button></div></div></div>
 <div id="dropZ" hidden><div id="dropTxt"></div></div>
 <div id="toast" hidden></div>
 <script src="clubs.js"></script>
 <script src="hub-files.js"></script>
 <script src="hub-spiel.js"></script>
+<script src="hub-szenen.js"></script>
 <script src="hub.js"></script>
 </body>
 </html>

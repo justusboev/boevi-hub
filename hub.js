@@ -38,7 +38,7 @@ const fileUrl = (p, dl, n) => api('file', { t: CFG.r, p, x: CFG.pw || '', ...(dl
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '2.2';
+const APP_VER = '2.3';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -69,7 +69,7 @@ addEventListener('online', () => { net(); fbFlush(); }); addEventListener('offli
 async function loadList(quiet) {
   show('sList'); net(); renderList();
   if (!navigator.onLine) return;
-  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); await loadOrd(); await loadFiles(); renderList(); fPurge(); autoLoad(); if (!ST.arc || !quiet) loadArc(true); handleHash(); }
+  try { const idx = await getJson('index.json'); ST.idx = idx || { pakete: [] }; LS.set('hub-idx', ST.idx); await loadOrd(); await loadFiles(); await loadExtra(); renderList(); fPurge(); autoLoad(); if (!ST.arc || !quiet) loadArc(true); handleHash(); }
   catch (e) { if (e.login) return needLogin(e.message); if (!quiet) toast(e.message); }
 }
 // Pakete in Ordnern (auch Ordner in Ordnern). Verschieben/Umbenennen in der App wird in _ordnung.json im Rückmelde-Ordner gespeichert
@@ -115,6 +115,7 @@ function allFolders(L) {
 const pkSort = (a, b) => (ST.psort === 'name' ? String(a.name).localeCompare(String(b.name), 'de', { numeric: true }) : ST.psort === 'datum' ? String(b.name).localeCompare(String(a.name), 'de', { numeric: true }) : String(b.updated || '').localeCompare(String(a.updated || '')));
 async function renderList() {
   applyLay(); updBadges(); gSelBar(); arcSelBar(); if (ST.view !== 'arc') $('#pkgList').classList.remove('tbl');
+  if (ST.view === 'pl') return renderView();
   if (ST.view && ST.view !== 'pk') { const sb = $('#selBar'); if (sb) sb.hidden = true; renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
   const el = $('#pkgList');
   let L = visPk();
@@ -257,7 +258,7 @@ function applyLay() {
   const l = ST.lay[ST.view || 'pk'] || 'list';
   $('#pkgList').classList.toggle('aslist', l === 'list');
   const b = $('#layBtn'); if (b) b.innerHTML = l === 'list' ? '▦ Kacheln' : '☰ Liste';
-  if (b) b.hidden = ST.view === 'arc' || ST.view === 'game';
+  if (b) b.hidden = ST.view === 'arc' || ST.view === 'game' || ST.view === 'pl';
 }
 // ---------------------------------------------------------------- Herunterladen (alles: Clips, ZIP, PDF, XML)
 const dlName = (s) => String(s || 'Datei').replace(/[\/\\:*?"<>|]+/g, '-').trim();
@@ -335,6 +336,7 @@ function markTabSeen(v) { if (v === 'pk') return; if (!LS.get('hub-tseen-' + v, 
 // ---------------------------------------------------------------- Archiv und XML (aus dem Upload-Manager, Inhaltsverzeichnis archiv.json)
 // Archiv: alles nach Saison und Spiel, mit Steckbrief und Dateien zum Laden. XML: alle Spiel-XML, Häkchen, „Markierte“ oder „Alle“ als ZIP.
 ST.view = LS.get('hub-view', 'pk'); ST.arc = LS.get('hub-arc', null); ST.af = { s: '', g: '', a: '', y: '', p: '', t: '', grp: '', ...LS.get('hub-af', {}) }; ST.xsel = new Set();
+ST.gsc = { tl: '', pl: '' }; ST.plSel = null; ST.plf = { type: '', ok: '' }; ST.virt = null;
 ST.as2 = LS.get('hub-as2', { k: 'at', d: -1 }); ST.gmode = LS.get('hub-gmode', 'logos'); ST.opp = null; ST.asel = new Set();
 const ARC_SHARE = { staff: 'Staff', alle: 'Alle' };
 const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(0.1, b / 1048576).toFixed(b > 104857600 ? 0 : 1) + ' MB');
@@ -347,8 +349,8 @@ function setView(v) {
   if (ST.view !== v) { ST.sel = new Set(); ST.selMode = false; ST.gsel = false; }
   ST.view = v; LS.set('hub-view', v); markTabSeen(v);
   document.querySelectorAll('#views button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
-  $('#chips').hidden = v !== 'pk'; $('#arcBar').hidden = v === 'pk'; if (v !== 'pk') $('#folders').hidden = true;
-  $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'xml' || v === 'game' ? 'Spiel suchen …' : 'Im Archiv suchen …';
+  $('#chips').hidden = v !== 'pk'; $('#arcBar').hidden = v === 'pk' || v === 'pl'; if (v !== 'pk') $('#folders').hidden = true;
+  $('#q').placeholder = v === 'pk' ? 'Suchen …' : v === 'pl' ? 'Spieler suchen …' : v === 'xml' || v === 'game' ? 'Spiel suchen …' : 'Im Archiv suchen …';
   if (v === 'game' && !ST.idx) loadList(true);
   if (v === 'pk') return renderList();
   if (!ST.arc) loadArc(); else { renderView(); loadArc(true); }
@@ -358,7 +360,7 @@ function arcItems() {
   if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
   return L;
 }
-function renderView() { applyLay(); updBadges(); gSelBar(); arcSelBar(); if (ST.view !== 'arc') $('#pkgList').classList.remove('tbl'); if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
+function renderView() { applyLay(); updBadges(); gSelBar(); arcSelBar(); if (ST.view !== 'arc') $('#pkgList').classList.remove('tbl'); if (ST.view === 'pk') return renderList(); if (ST.view === 'pl') { $('#arcBar').innerHTML = ''; return renderPlayers(); } renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
 const arcUrl = (x, f) => fileUrl(`${x.dir}/${f}`);
 // Sortieren wie im Finder: Standard „zuletzt hinzugefügt“, sonst nach Spiel, Art, Gegner (mit Überschriften), Name, Datum, Größe
 const ARC_SORT = [['neu', 'Zuletzt hinzugefügt'], ['spiel', 'Nach Spiel'], ['art', 'Nach Art'], ['gegner', 'Nach Gegner'], ['datum', 'Nach Datum'], ['name', 'Name A–Z'], ['groesse', 'Größe']];
@@ -470,6 +472,7 @@ async function cachedBlob(pkg, f) { try { const c = await caches.open(MEDIA); co
 
 // ---------------------------------------------------------------- Paket öffnen
 async function openPkg(id) {
+  ST.virt = null; $('#btnOffline').hidden = false; $('#btnDlClip').hidden = false;
   ST.pkg = id; ST.man = LS.get('hub-pkg:' + id); ST.fb = LS.get('hub-fb:' + id, {}); ST.re = LS.get('hub-re:' + id, {}); ST.cur = null; ST.only = '';
   ST.mb = LS.get('hub-mb:' + id, {}); ST.open = LS.get('hub-open:' + id, {});
   show('sPkg'); $('#pName').textContent = ST.man ? ST.man.name : '…'; $('#sync').textContent = '';
@@ -549,6 +552,17 @@ async function selectClip(cid, play) {
   zoomReset();
   renderTl(); updCap();
   const v = V(), msg = $('#vmsg'); msg.hidden = true;
+  if (x.c.seg) { // Szene aus dem großen Spielvideo: hinspringen, am Ende weiter
+    const src = x.c.video || ST.man.video;
+    if (!src) { msg.textContent = 'Spielvideo fehlt.'; msg.hidden = false; return; }
+    if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; v.load(); await new Promise((ok) => { const f = () => { v.removeEventListener('loadedmetadata', f); ok(); }; v.addEventListener('loadedmetadata', f); setTimeout(ok, 15000); }); }
+    if (ST.cur !== cid) return;
+    v.currentTime = x.c.seg[0]; v.playbackRate = ST.rate;
+    if (play) v.play().catch(() => {});
+    prefetchNext();
+    return;
+  }
+  v.dataset.src = '';
   if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
   let src = null;
   const b = await cachedBlob(ST.pkg, x.c.file); if (b) src = blobUrl = URL.createObjectURL(b);
@@ -560,6 +574,22 @@ async function selectClip(cid, play) {
   if (ST.cur !== cid) return;
   v.src = src; v.load(); v.playbackRate = ST.rate;
   if (play) v.play().catch(() => {});
+}
+// nächste Szene schon mal anladen (zweites, unsichtbares Video an der Stelle der nächsten Szene)
+function prefetchNext() {
+  const { all, i } = curInfo(); const n = all[i + 1]; const p = $('#vidPre'); if (!p || !n || !n.c.seg) return;
+  const src = n.c.video || ST.man.video;
+  if (p.dataset.src !== src) { p.dataset.src = src; p.src = src; p.addEventListener('loadedmetadata', () => { try { p.currentTime = n.c.seg[0]; } catch {} }, { once: true }); }
+  else { try { p.currentTime = n.c.seg[0]; } catch {} }
+}
+// Ende der Szene erreicht?
+function segCheck() {
+  const v = V(); if (v.paused) return; const { x } = curInfo(); if (!x || !x.c.seg) return;
+  if (v.currentTime >= x.c.seg[1]) {
+    if (ST.mode === 'loop') v.currentTime = x.c.seg[0];
+    else if (ST.mode === 'pause' && !ST.only) v.pause();
+    else { const { all, i } = curInfo(); let j = i + 1; if (ST.only) while (all[j] && !hit(all[j].c.id)) j++; if (all[j]) step(1); else v.pause(); }
+  }
 }
 function step(d, play = true) {
   const { all, i } = curInfo(); let j = i + d;
@@ -614,14 +644,15 @@ function updCap() {
 // orange Leiste: läuft mit jedem Bild des Bildschirms mit (Safari meldet die Zeit sonst nur 4-mal pro Sekunde)
 let rafOn = false, lastTxt = 0;
 function bar() {
-  const v = V(), d = v.duration || 0, t = v.currentTime || 0, p = d ? Math.min(1, t / d) : 0, w = $('#prog').clientWidth;
+  const v = V(), sg = segNow(), d = sg ? sg[1] - sg[0] : v.duration || 0, t = sg ? Math.max(0, Math.min(d, (v.currentTime || 0) - sg[0])) : v.currentTime || 0, p = d ? Math.min(1, t / d) : 0, w = $('#prog').clientWidth;
   $('#progI').style.transform = `scaleX(${p})`; $('#progK').style.transform = `translateX(${(p * w).toFixed(1)}px)`;
   const now = performance.now(); if (now - lastTxt > 90 || v.paused) { lastTxt = now; $('#time').textContent = `${fmtC(t)} / ${fmtC(d)}`; }
 }
-function loop() { bar(); if (!V().paused && !V().ended) requestAnimationFrame(loop); else rafOn = false; }
+const segNow = () => { const { x } = curInfo(); return x && x.c.seg ? x.c.seg : null; };
+function loop() { bar(); segCheck(); if (!V().paused && !V().ended) requestAnimationFrame(loop); else rafOn = false; }
 function tick() {
   const v = V();
-  bar(); if (!v.paused && !rafOn) { rafOn = true; requestAnimationFrame(loop); }
+  bar(); segCheck(); if (!v.paused && !rafOn) { rafOn = true; requestAnimationFrame(loop); }
   const pl = v.paused; if ($('#cPlay').dataset.p !== String(pl)) { $('#cPlay').dataset.p = String(pl); $('#cPlay').innerHTML = pl ? '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4h4v16H7zM14 4h4v16h-4z"/></svg>'; }
 }
 const MODES = [['through', 'Durchlaufen', '→'], ['pause', 'Nach Clip pausieren', '⏸'], ['loop', 'Clip wiederholen', '↻']];
@@ -655,7 +686,7 @@ function wirePlayer() {
       if (h) { const id = h.dataset.row, isCur = ST.man.rows.find((r) => r.id === id).clips.some((c) => c.id === ST.cur); ST.open[id] = !(ST.open[id] != null ? ST.open[id] : isCur); LS.set('hub-open:' + ST.pkg, ST.open); return renderTl(); }
       const d = cl(e); if (!d) return; if (long) { long = false; return; } selectClip(d.dataset.c, true); }); }
   $('#cPlay').onclick = () => (v.paused ? v.play().catch(() => {}) : v.pause());
-  $('#cPrev').onclick = () => (v.currentTime > 1.5 ? (v.currentTime = 0) : step(-1));
+  $('#cPrev').onclick = () => { const sg = segNow(), s0 = sg ? sg[0] : 0; if (v.currentTime > s0 + 1.5) v.currentTime = s0; else step(-1); };
   $('#cNext').onclick = () => step(1);
   $('#cBack').onclick = () => (v.currentTime = Math.max(0, v.currentTime - 5));
   $('#cFwd').onclick = () => (v.currentTime = Math.min(v.duration || 0, v.currentTime + 5));
@@ -663,7 +694,7 @@ function wirePlayer() {
   wireZoom();
   // orange Leiste ziehen (nur innerhalb des Clips)
   const pr = $('#prog');
-  const seek = (e) => { const r = pr.getBoundingClientRect(); if (v.duration) { v.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * v.duration; bar(); } };
+  const seek = (e) => { const r = pr.getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), sg = segNow(); if (sg) { v.currentTime = sg[0] + k * (sg[1] - sg[0]); bar(); } else if (v.duration) { v.currentTime = k * v.duration; bar(); } };
   pr.addEventListener('pointerdown', (e) => { const was = !v.paused; v.pause(); pr.setPointerCapture(e.pointerId); seek(e); const mv = (ev) => seek(ev); const up = () => { pr.removeEventListener('pointermove', mv); pr.removeEventListener('pointerup', up); pr.removeEventListener('pointercancel', up); if (was) v.play().catch(() => {}); }; pr.addEventListener('pointermove', mv); pr.addEventListener('pointerup', up); pr.addEventListener('pointercancel', up); });
   $('#cMode').onclick = (e) => menu(e.currentTarget, [...MODES.map(([k, l]) => ({ label: l, on: ST.mode === k, fn: () => { ST.mode = k; LS.set('hub-mode', k); updModeBtns(); toast(l, 1200); } })),
     { sep: true }, ...ONLY.map(([k, l]) => ({ label: (ST.only === k ? '✓ ' : '') + l, on: ST.only === k, fn: () => setOnly(k) }))]);
@@ -756,6 +787,7 @@ function setFb(cid, ch) {
   const o = { ...(ST.fb[cid] || {}), ...ch, t: new Date().toISOString() };
   if (!o.f && !o.n && !(o.r && o.r.length)) delete ST.fb[cid]; else ST.fb[cid] = o;
   LS.set('hub-fb:' + ST.pkg, ST.fb); ST.fbDirty = true; LS.set('hub-fbdirty:' + ST.pkg, true);
+  if (ST.virt) markUpdate(cid);
   renderTl(); updCap(); clearTimeout(setFb.t); setFb.t = setTimeout(fbFlush, 1200);
 }
 async function fbFlush(pk = ST.pkg) {
@@ -861,6 +893,7 @@ async function renderSettings() {
   $('#setBody').innerHTML = `
     <h3>Papierkorb</h3>
     <div class="card" id="trashCard">${trashHtml()}</div>
+    ${extraHtml()}
     <h3>Speicher in der Cloud</h3>
     <div class="card"><div class="li"><span>Frei</span><b id="sQuota">…</b></div><div class="li"><span>Hochgeladene Dateien</span><b>${visFiles().length} · ${mb(visFiles().reduce((x, f) => x + f.size, 0))}</b></div></div>
     <h3>Ich</h3>
@@ -894,7 +927,7 @@ async function renderSettings() {
   };
   $('#sName').onchange = saveMe; $('#sKz').onchange = saveMe;
   if (CFG.f) quota().then((q) => { const e = $('#sQuota'); if (e) e.textContent = q && q.free != null ? (q.free < 0 ? 'unbegrenzt' : mb(q.free)) : 'unbekannt'; }); else $('#sQuota').textContent = 'unbekannt';
-  wireTrash();
+  wireTrash(); wireExtra();
   document.querySelectorAll('#setBody .seg').forEach((sg) => sg.querySelectorAll('button').forEach((b) => (b.onclick = () => {
     const v = b.dataset.v, k = sg.dataset.s;
     sg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
@@ -960,7 +993,7 @@ async function boot() {
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
   $('#q').oninput = (e) => { ST.q = e.target.value; renderView(); };
-  document.querySelectorAll('#views button[data-v]').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') { ST.game = null; ST.opp = null; } setView(b.dataset.v); }));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') { ST.game = null; ST.opp = null; } if (b.dataset.v === 'pl') ST.plSel = null; setView(b.dataset.v); }));
   $('#layBtn').onclick = () => { const v = ST.view || 'pk'; ST.lay[v] = (ST.lay[v] || 'list') === 'list' ? 'grid' : 'list'; LS.set('hub-lay', ST.lay); renderView(); };
   $('#btnDlClip').onclick = () => { const { x } = curInfo(); if (!x || !x.c.file) return toast('Erst einen Clip wählen'); const name = dlName(`${x.c.nr || ''} ${x.c.name || ''}`) + (x.c.file.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0]; dlDialog('Clip herunterladen', [{ name, url: fileUrl(`pakete/${ST.pkg}/${x.c.file}`) }]); };
   wireDrop();

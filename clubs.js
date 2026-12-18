@@ -24,16 +24,26 @@ const CLUBS = [
   ['VIK', 'Viktoria Köln', ['VIKTORIA', 'VIKTORIA KÖLN', 'FC VIKTORIA KÖLN'], 'viktoria'],
   ['SVW', 'Waldhof Mannheim', ['WAL', 'WALDHOF', 'WALDHOF MANNHEIM', 'SV WALDHOF MANNHEIM', 'SV WALDHOF', 'MANNHEIM'], 'waldhof'],
   ['SVWW', 'Wehen Wiesbaden', ['WEH', 'WEHEN', 'WEHEN WIESBADEN', 'SV WEHEN WIESBADEN', 'WIESBADEN'], 'wehen'],
-  ['FWK', 'Würzburger Kickers', ['WUE', 'WÜR', 'WÜRZBURG', 'WÜRZBURGER KICKERS', 'KICKERS'], 'wuerzburg'],
+  ['FWK', 'Würzburger Kickers', ['WUE', 'WÜR', 'WÜRZBURG', 'WÜRZBURGER KICKERS', 'FC WÜRZBURGER KICKERS', 'KICKERS'], 'wuerzburg'],
+  ['SVE', 'SV Elversberg', ['ELV', 'ELVERSBERG', 'SV ELVERSBERG', 'SV 07 ELVERSBERG'], 'elversberg'],
 ];
 const HOME_CLUB = 'MSV';
 // Großbuchstaben, Umlaute ausgeschrieben, alles andere als Leerzeichen
 const clubNz = (s) => String(s || '').toUpperCase().replace(/Ä/g, 'AE').replace(/Ö/g, 'OE').replace(/Ü/g, 'UE').replace(/ß/g, 'SS').replace(/[^A-Z0-9]+/g, ' ').trim();
-const CLUB_BY = (() => {
-  const m = new Map();
-  for (const [k, n, al, logo] of CLUBS) { const c = { k, name: n, logo }; for (const a of [k, n, ...al]) m.set(clubNz(a), c); }
-  return m;
-})();
+const CLUB_BY = new Map();
+function clubIndex() { CLUB_BY.clear(); for (const [k, n, al, logo, url] of CLUBS) { const c = { k, name: n, logo, url }; for (const a of [k, n, ...(al || [])]) if (clubNz(a)) CLUB_BY.set(clubNz(a), c); } }
+clubIndex();
+// eigene Vereine (im Hub angelegt, _vereine.json): neue dazu, bestehende ergänzen (Kürzel, Logo)
+function clubsAdd(list) {
+  for (const x of list || []) {
+    if (!x || !x.k) continue;
+    const i = CLUBS.findIndex((c) => clubNz(c[0]) === clubNz(x.k));
+    const al = [...new Set([...(i >= 0 ? CLUBS[i][2] : []), ...(x.alias || [])])];
+    const row = [String(x.k).toUpperCase(), x.name || (i >= 0 ? CLUBS[i][1] : x.k), al, i >= 0 ? CLUBS[i][3] : '', x.logo || (i >= 0 ? CLUBS[i][4] : '')];
+    if (i >= 0) CLUBS[i] = row; else CLUBS.push(row);
+  }
+  clubIndex();
+}
 // Kürzel oder Name -> Verein (oder null)
 const clubOf = (s) => CLUB_BY.get(clubNz(s)) || null;
 const clubName = (k) => { const c = clubOf(k); return c ? c.name : String(k || ''); };
@@ -61,12 +71,16 @@ function gameParse(name) {
   const after = di >= 0 ? s.slice(di).replace(/^(\d{4}[-_. ]?\d{2}[-_. ]?\d{2}|\d{1,2}\.\d{1,2}\.\d{4})/, '') : s;
   let home = '', away = '', team = '', rest = '';
   // 1) Kürzel-Paar A-B (mindestens eins davon ein bekannter Verein)
-  const re = /(^|[_\s.])((?:[A-Za-z0-9ÄÖÜäöüß]{1,6}[_\s]){0,3}?)([A-Za-z0-9ÄÖÜäöüß]{2,8})\s*[-–]\s*([A-Za-z0-9ÄÖÜäöüß]{2,8})(?=$|[_\s.])/g;
+  const re = /(^|[_\s.])((?:[A-Za-z0-9ÄÖÜäöüß]{1,6}[_\s]){0,3}?)([A-Za-z0-9ÄÖÜäöüß]{2,8})\s*([-–_])\s*([A-Za-z0-9ÄÖÜäöüß]{2,8})(?=$|[_\s.])/g;
   let m, first = null;
-  while ((m = re.exec(after))) {
-    const a = clubOf(m[3]), b = clubOf(m[4]);
+  for (let pos = 0; pos < after.length; pos++) {
+    re.lastIndex = pos; m = re.exec(after); if (!m) break; pos = m.index;
+    m = [m[0], m[1], m[2], m[3], m[5]].concat([]); m.index = re.lastIndex - m[0].length;
+    const a = clubOf(m[3]), b = clubOf(m[4]), us = /_/.test(after.slice(m.index).match(/[-–_]/)[0]);
+    if (us && !(a && b && a.k !== b.k)) continue; // MSV_FWK nur, wenn beide (verschiedene) Vereine bekannt sind
+    if (a && b && a.k === b.k) continue;
     if (!first) first = m;
-    if (a || b) { home = a ? a.k : m[3].toUpperCase(); away = b ? b.k : m[4].toUpperCase(); team = m[2].replace(/[_\s]+$/, '').replace(/_/g, ' '); rest = after.slice(m.index + m[0].length).replace(/^[_\s.]+/, ''); break; }
+    if (a || b) { home = a ? a.k : m[3].toUpperCase(); away = b ? b.k : m[4].toUpperCase(); team = after.slice(0, m.index + m[1].length + m[2].length).replace(/^[_\s.-]+|[_\s.-]+$/g, '').replace(/[_]+/g, ' '); rest = after.slice(m.index + m[0].length).replace(/^[_\s.]+/, ''); break; }
   }
   // 2) ausgeschriebene Vereinsnamen in der Reihenfolge, in der sie vorkommen
   if (!home) {

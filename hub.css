@@ -433,3 +433,34 @@ button.danger { background: none; border-color: #a0373c; color: #ff8a86; }
 .acount { padding: 6px 4px 90px; font-size: 12.5px; }
 @media (max-width: 1100px) { .atbl { --cols: 30px minmax(180px, 1fr) 112px 76px minmax(110px, 150px) 92px 44px; } .ar .c-size, .ath .c-size, .ar .c-at, .ath .c-at { display: none; } }
 @media (max-width: 760px) { .atbl { --cols: 26px minmax(140px, 1fr) 100px 84px 40px; } .ar .c-typ, .ath .c-typ, .ar .c-opp, .ath .c-opp { display: none; } }
+
+/* ---- v2.3: Spieler, Szenen aus dem Spielvideo, Vereine/Spieler bearbeiten ---- */
+.players { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 14px; padding: 6px 0 30px; }
+.ptile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 8px 12px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.ptile:hover { border-color: var(--cur); } .ptile b { font-size: 14.5px; }
+.pf { width: 100%; max-width: 128px; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 10px; background: #1d3557; }
+.pfx, .pfb.pfx, .pft.pfx { display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 22px; background: #1d3557; }
+.pfb { width: 96px; height: 120px; object-fit: cover; border-radius: 12px; background: #1d3557; }
+.pft { width: 26px; height: 32px; object-fit: cover; border-radius: 5px; flex: none; background: #1d3557; font-size: 10px; }
+.phero { grid-column: 1 / -1; }
+.pflt { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; margin: 6px 0 4px; }
+.mk { width: 100%; margin: 6px 0; }
+.mrow { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 10px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--flag) 45%, var(--line)); margin-bottom: 6px; width: 100%; }
+.mrow small { color: var(--dim); font-size: 12px; }
+.seen { color: var(--acc); }
+.scp { grid-column: 1 / -1; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--cur) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--cur) 40%, var(--line)); margin: 8px 0; }
+.scp.dim { background: var(--panel); border-color: var(--line); font-size: 13.5px; }
+.scr { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .scr b { font-size: 15px; }
+.scr select { font: inherit; font-size: 14px; color: var(--txt); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.scp p { margin: 8px 0 0; } .small { font-size: 12.5px; }
+.clubw { display: flex; flex-direction: column; gap: 6px; }
+.newclub { font-size: 12.5px; padding: 6px; border-radius: 8px; background: color-mix(in srgb, var(--acc) 18%, var(--btn)); }
+.exl { display: flex; flex-direction: column; gap: 2px; max-height: 340px; overflow: auto; padding: 6px 0; }
+.exi { display: flex; align-items: center; gap: 10px; background: none; border: 0; border-radius: 8px; padding: 7px 6px; text-align: left; }
+.exi:hover { background: var(--row); } .exi b { font-size: 14px; min-width: 140px; } .exi small { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exi.off { opacity: .5; }
+.edf { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
+.edf input:not([type=checkbox]) { font: inherit; font-size: 15px; color: var(--txt); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; -webkit-user-select: text; user-select: text; }
+.edf.row { flex-direction: row; align-items: center; gap: 8px; color: var(--txt); }
+.edimg { display: flex; align-items: center; gap: 14px; } #edImgP img { width: 80px; height: 80px; object-fit: contain; border-radius: 10px; background: #f3f5f7; }
+.edimg .btn { cursor: pointer; background: var(--btn); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; color: var(--txt); }
