@@ -1,6 +1,6 @@
 'use strict';
 /* BÖVI Hub: eigene Dateien hoch- und runterladen (alle Arten, auch große Videos), Spiele zusammenfassen, Vorschau.
-   Die Dateien liegen in der Rückmeldung unter _dateien/<id>/000000.part … (in Stücken, weil Cloudflare pro Anfrage
+   Die Dateien liegen in der Rückmeldung unter _dateien/<id>/000000.bin … (in Stücken, weil Cloudflare pro Anfrage
    höchstens 100 MB annimmt). Der Vermittler setzt sie beim Laden wieder zusammen.
    Inhaltsverzeichnis: _dateien/_liste.json. Zuordnung zu Spielen und Ordnern: _ordnung.json (assign, merge, fd).
    Wird vor hub.js geladen: hier stehen nur Funktionen, nichts läuft beim Laden. */
@@ -229,7 +229,7 @@ function upPut(url, blob, onProg) {
   return new Promise((ok, no) => {
     const x = new XMLHttpRequest(); x.open('PUT', url); x.setRequestHeader('X-Pw', CFG.pw || ''); x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.upload.onprogress = (e) => onProg && onProg(e.loaded);
-    x.onload = () => (x.status >= 200 && x.status < 300 ? ok() : no(Object.assign(new Error(x.status === 413 ? 'Die Cloud nimmt so große Stücke nicht an' : x.status === 401 ? 'Passwort falsch' : 'Fehler ' + x.status), { status: x.status })));
+    x.onload = () => { if (x.status >= 200 && x.status < 300) return ok(); let m = ''; try { m = JSON.parse(x.responseText).error || ''; } catch {} no(Object.assign(new Error(x.status === 413 ? 'Die Cloud nimmt so große Stücke nicht an' : x.status === 401 ? 'Passwort falsch' : `Fehler ${x.status}${m ? ': ' + m : ''}`), { status: x.status })); };
     x.onerror = () => no(new Error('Keine Verbindung')); x.send(blob);
   });
 }
@@ -242,7 +242,7 @@ async function upOne(it) {
   let done = 0;
   for (let i = 0; i < n; i++) {
     while (UQ.paused) await new Promise((ok) => setTimeout(ok, 400));
-    const a = i * chunk, b = Math.min(f.size, a + chunk), name = String(i).padStart(6, '0') + '.part';
+    const a = i * chunk, b = Math.min(f.size, a + chunk), name = String(i).padStart(6, '0') + '.bin';
     if (have[name] === b - a) { done += b - a; it.sent = done; upDraw(); continue; } // schon da (Upload wurde unterbrochen)
     for (let tr = 1; ; tr++) {
       try { await upPut(api('up', { t: CFG.f, p: `_dateien/${it.id}/${name}` }), f.slice(a, b), (l) => { it.sent = done + l; upDraw(); }); break; }
