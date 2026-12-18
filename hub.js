@@ -9,7 +9,7 @@ const fmt = (s) => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s
 const fmtC = (t) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), c = Math.floor((t % 1) * 100); return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(c).padStart(2, '0')}`; };
 const fmtDate = (iso) => { try { const d = new Date(iso); return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' }) + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
 function toast(t, ms = 2400) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), ms); }
-function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; document.body.classList.remove('full'); const sb = document.getElementById('selBar'); if (sb && id !== 'sList') sb.hidden = true; const gb = document.getElementById('gSelBar'); if (gb && id !== 'sList') gb.hidden = true; }
+function show(id) { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; document.body.classList.remove('full'); const sb = document.getElementById('selBar'); if (sb && id !== 'sList') sb.hidden = true; const gb = document.getElementById('gSelBar'); if (gb && id !== 'sList') gb.hidden = true; const ab = document.getElementById('aSelBar'); if (ab && id !== 'sList') ab.hidden = true; }
 
 // ---------------------------------------------------------------- Hell / Dunkel
 function setTheme(t) { LS.set('hub-theme', t); document.documentElement.classList.toggle('light', t === 'hell'); document.querySelector('meta[name=theme-color]').content = t === 'hell' ? '#ffffff' : '#1e1e1e'; }
@@ -38,7 +38,7 @@ const fileUrl = (p, dl, n) => api('file', { t: CFG.r, p, x: CFG.pw || '', ...(dl
 const clipSrc = (man, c) => c.url || (man && man.base ? man.base + encodeURIComponent(c.file) : null);
 
 // ---------------------------------------------------------------- Zustand
-const APP_VER = '2.1.1';
+const APP_VER = '2.2';
 // Jedes Gerät hat eine feste Kennung: Fahnen gehören zum Gerät, der Name darf sich jederzeit ändern
 const DEV = LS.get('hub-dev') || (() => { const d = (Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)).replace(/[^a-z0-9]/g, ''); LS.set('hub-dev', d); return d; })();
 const kzOf = (name) => { const w = String(name || 'Co').trim().split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[w.length - 1][0] : (w[0] || 'CO').slice(0, 2)).toUpperCase(); };
@@ -114,7 +114,7 @@ function allFolders(L) {
 }
 const pkSort = (a, b) => (ST.psort === 'name' ? String(a.name).localeCompare(String(b.name), 'de', { numeric: true }) : ST.psort === 'datum' ? String(b.name).localeCompare(String(a.name), 'de', { numeric: true }) : String(b.updated || '').localeCompare(String(a.updated || '')));
 async function renderList() {
-  applyLay(); updBadges(); gSelBar();
+  applyLay(); updBadges(); gSelBar(); arcSelBar(); if (ST.view !== 'arc') $('#pkgList').classList.remove('tbl');
   if (ST.view && ST.view !== 'pk') { const sb = $('#selBar'); if (sb) sb.hidden = true; renderArcBar(); return ST.view === 'xml' ? renderXml() : ST.view === 'game' ? renderGames() : renderArc(); }
   const el = $('#pkgList');
   let L = visPk();
@@ -257,6 +257,7 @@ function applyLay() {
   const l = ST.lay[ST.view || 'pk'] || 'list';
   $('#pkgList').classList.toggle('aslist', l === 'list');
   const b = $('#layBtn'); if (b) b.innerHTML = l === 'list' ? '▦ Kacheln' : '☰ Liste';
+  if (b) b.hidden = ST.view === 'arc' || ST.view === 'game';
 }
 // ---------------------------------------------------------------- Herunterladen (alles: Clips, ZIP, PDF, XML)
 const dlName = (s) => String(s || 'Datei').replace(/[\/\\:*?"<>|]+/g, '-').trim();
@@ -315,7 +316,7 @@ function handleHash() {
   const val = decodeURIComponent(m[2]);
   history.replaceState(null, '', location.pathname + location.search);
   if (m[1] === 'v') { if (pkgById(val)) openPkg(val); else toast('Video nicht gefunden'); }
-  else { ST.game = val; setView('game'); }
+  else { ST.game = val; ST.opp = null; setView('game'); }
 }
 window.addEventListener('hashchange', () => { if (ST.idx) handleHash(); });
 // ---------------------------------------------------------------- Zähler an den Reitern: was ist neu seit dem letzten Besuch
@@ -333,7 +334,8 @@ function markTabSeen(v) { if (v === 'pk') return; if (!LS.get('hub-tseen-' + v, 
 
 // ---------------------------------------------------------------- Archiv und XML (aus dem Upload-Manager, Inhaltsverzeichnis archiv.json)
 // Archiv: alles nach Saison und Spiel, mit Steckbrief und Dateien zum Laden. XML: alle Spiel-XML, Häkchen, „Markierte“ oder „Alle“ als ZIP.
-ST.view = LS.get('hub-view', 'pk'); ST.arc = LS.get('hub-arc', null); ST.af = LS.get('hub-af', { s: '', g: '', a: '', t: '' }); ST.xsel = new Set();
+ST.view = LS.get('hub-view', 'pk'); ST.arc = LS.get('hub-arc', null); ST.af = { s: '', g: '', a: '', y: '', p: '', t: '', grp: '', ...LS.get('hub-af', {}) }; ST.xsel = new Set();
+ST.as2 = LS.get('hub-as2', { k: 'at', d: -1 }); ST.gmode = LS.get('hub-gmode', 'logos'); ST.opp = null; ST.asel = new Set();
 const ARC_SHARE = { staff: 'Staff', alle: 'Alle' };
 const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(0.1, b / 1048576).toFixed(b > 104857600 ? 0 : 1) + ' MB');
 async function loadArc(quiet) {
@@ -356,24 +358,7 @@ function arcItems() {
   if (ST.view === 'xml') L = L.filter((x) => x.typ === 'spiel-xml'); else L = L.filter((x) => x.typ !== 'spiel-xml' || true);
   return L;
 }
-function renderView() { applyLay(); updBadges(); gSelBar(); if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
-function renderArcBar() {
-  const L = arcItems(), F = ST.af;
-  const opt = (k, label, vals) => `<select data-af="${k}"><option value="">${label}</option>${[...new Set(vals.filter(Boolean))].sort((a, b) => String(b).localeCompare(String(a), 'de', { numeric: true })).map((v) => `<option ${F[k] === v ? 'selected' : ''} value="${esc(v)}">${esc(k === 't' ? ARC_SHARE[v] || v : v)}</option>`).join('')}</select>`;
-  if (ST.view === 'game' && ST.game) { $('#arcBar').innerHTML = ''; return; }
-  $('#arcBar').innerHTML = opt('s', 'Alle Saisons', ST.view === 'game' ? gameList().map((g) => g.saison) : L.map((x) => x.saison)) + (ST.view === 'game' ? '' : opt('g', 'Alle Gegner', L.map((x) => x.gegner))) + (ST.view === 'arc' ? opt('a', 'Alle Arten', L.map((x) => x.art)) + opt('t', 'Teilen mit: alle', L.map((x) => x.teilenMit)) : '')
-    + (ST.view === 'arc' ? `<select id="aSort">${ARC_SORT.map(([k, l]) => `<option value="${k}" ${ST.asort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '')
-    + (ST.view === 'xml' ? '<button class="upx" id="xUp">＋ XML hochladen</button>' : '') + (ST.view === 'arc' && CFG.f ? upButtons() : '');
-  $('#arcBar').querySelectorAll('select[data-af]').forEach((s) => (s.onchange = () => { ST.af[s.dataset.af] = s.value; LS.set('hub-af', ST.af); renderView(); }));
-  const so = $('#aSort'); if (so) so.onchange = () => { ST.asort = so.value; LS.set('hub-asort', ST.asort); renderView(); };
-  const up = $('#xUp'); if (up) up.onclick = () => $('#xmlIn').click();
-  wireUpButtons($('#arcBar'));
-}
-function arcFiltered() {
-  const F = ST.af, q = ST.q.trim().toLowerCase();
-  return arcItems().filter((x) => (!F.s || x.saison === F.s) && (!F.g || x.gegner === F.g) && (ST.view !== 'arc' || ((!F.a || x.art === F.a) && (!F.t || x.teilenMit === F.t)))
-    && (!q || [x.name, x.gegner, x.spiel, x.art, x.worum, x.ergebnis].join(' ').toLowerCase().includes(q)));
-}
+function renderView() { applyLay(); updBadges(); gSelBar(); arcSelBar(); if (ST.view !== 'arc') $('#pkgList').classList.remove('tbl'); if (ST.view === 'pk') return renderList(); renderArcBar(); if (ST.view === 'xml') renderXml(); else if (ST.view === 'game') renderGames(); else renderArc(); }
 const arcUrl = (x, f) => fileUrl(`${x.dir}/${f}`);
 // Sortieren wie im Finder: Standard „zuletzt hinzugefügt“, sonst nach Spiel, Art, Gegner (mit Überschriften), Name, Datum, Größe
 const ARC_SORT = [['neu', 'Zuletzt hinzugefügt'], ['spiel', 'Nach Spiel'], ['art', 'Nach Art'], ['gegner', 'Nach Gegner'], ['datum', 'Nach Datum'], ['name', 'Name A–Z'], ['groesse', 'Größe']];
@@ -397,25 +382,6 @@ function wireArc(el, rerender) {
   wireFiles(el);
   el.querySelectorAll('[data-dla]').forEach((b) => (b.onclick = () => { const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.dla); if (x) dlAll(arcFiles(x)); }));
   el.querySelectorAll('[data-am]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const x = ((ST.arc && ST.arc.items) || []).find((y) => y.id === b.dataset.am); if (!x) return; menuBelow(b, [{ label: 'Herunterladen …', fn: () => dlDialog(`„${x.name}“ herunterladen`, arcFiles(x)) }, { label: 'Datei hinzufügen …', fn: () => fileIn({ where: 'arc', arc: x.id, game: gKey('a:' + x.id, x.spiel), label: `zu „${x.name}“` }) }, { label: 'Spiel zuordnen …', fn: () => pickGame(`„${x.name}“ gehört zu`, (k) => gAssign(['a:' + x.id], k), { none: true }) }, ...(gKey('a:' + x.id, x.spiel) ? [{ label: 'Zum Spiel', fn: () => { ST.game = gKey('a:' + x.id, x.spiel); setView('game'); } }] : []), { sep: true }, { label: 'In den Papierkorb', fn: () => { if (askTrash(`„${x.name}“`)) toTrash([{ type: 'arc', ref: x.id, name: x.name }]); } }]); }));
-}
-function renderArc() {
-  const el = $('#pkgList'), S = ST.asort;
-  const key = { neu: (x) => x.hochgeladen || '', spiel: (x) => (x.saison || '') + '|' + (x.spiel || ''), art: (x) => x.art || '', gegner: (x) => x.gegner || '', datum: ymdOf, name: (x) => x.name || '', groesse: (x) => x.bytes || 0 }[S] || ((x) => x.hochgeladen || '');
-  const desc = ['neu', 'spiel', 'datum', 'groesse'].includes(S);
-  const L = arcFiltered().sort((a, b) => { const ka = key(a), kb = key(b); const c = typeof ka === 'number' ? ka - kb : String(ka).localeCompare(String(kb), 'de', { numeric: true }); return (desc ? -c : c) || String(b.hochgeladen || '').localeCompare(String(a.hochgeladen || '')); });
-  const F = ST.af, q = ST.q.trim().toLowerCase();
-  const own = visFiles().filter((f) => f.where === 'arc' && !f.arc && (!F.s || f.saison === F.s) && (!q || [f.name, f.note, gKey('d:' + f.id, f.game)].join(' ').toLowerCase().includes(q))).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  const ownH = own.length ? `<div class="fhead">Eigene Dateien</div>${own.map((f) => fileRow(f, { game: true })).join('')}${L.length ? '<div class="fhead">Aus BÖVI</div>' : ''}` : '';
-  if (!L.length && !own.length) { el.innerHTML = `<div class="empty">${!ST.arc ? 'Lade …' : 'Noch nichts im Archiv. Hochgeladen wird über den Upload-Manager in BÖVI oder hier mit „＋ Dateien“.'}</div>`; return; }
-  const head = { spiel: (x) => `${x.spiel || 'Ohne Spiel'}${x.ergebnis ? ` <span>${esc(x.ergebnis)}</span>` : ''}`, art: (x) => esc(x.art || 'Ohne Art'), gegner: (x) => esc(x.gegner || 'Ohne Gegner') }[S];
-  let lastS = null, lastH = null;
-  el.innerHTML = ownH + L.map((x) => {
-    let h = '';
-    if (S === 'spiel' && x.saison !== lastS) { lastS = x.saison; lastH = null; h += `<div class="fhead">Saison ${esc(x.saison || '–')}</div>`; }
-    if (head) { const t = head(x); if (t !== lastH) { lastH = t; h += `<div class="ghead">${t}</div>`; } }
-    return h + arcCard(x);
-  }).join('');
-  wireArc(el, renderArc);
 }
 function renderXml() {
   const el = $('#pkgList'), L = arcFiltered().sort((a, b) => String(b.spiel).localeCompare(String(a.spiel), 'de', { numeric: true }));
@@ -473,63 +439,7 @@ async function xmlUpload(files) {
 }
 
 // ---------------------------------------------------------------- Spiel: alles zu einem Spiel an einem Ort (XML, Pakete, Archiv)
-function keyOfName(name) {
-  const n = String(name || '');
-  const m = /(\d{4})-?(\d{2})-?(\d{2})_((?:[A-Za-z0-9]{1,6}_){0,3})([A-Za-z0-9ÄÖÜäöü]{2,8})-([A-Za-z0-9ÄÖÜäöü]{2,8})/.exec(n);
-  if (m) return { spiel: `${m[1]}${m[2]}${m[3]} ${m[5]}-${m[6]}`, y: +m[1], mo: +m[2], d: m[3] };
-  const o = /(\d{4})-(\d{2})-(\d{2})_(.+?)(?:_FullLength.*|_Komplett.*|_KOMPLETT.*)?$/.exec(n);
-  if (o && +o[2] >= 1 && +o[2] <= 12) return { spiel: `${o[1]}${o[2]}${o[3]} ${o[4].replace(/_+/g, ' ').trim()}`, y: +o[1], mo: +o[2], d: o[3] };
-  return null;
-}
 const seasonOf = (y, mo) => { if (!y) return ''; const s = mo >= 7 ? y : y - 1; return `${s}-${String((s + 1) % 100).padStart(2, '0')}`; };
-function gameList() {
-  const G = new Map();
-  // Zuordnung und Zusammenfassen aus _ordnung.json (assign, merge) gelten vor dem, was im Namen steht
-  const get = (spiel, saison) => { if (!spiel) return null; let g = G.get(spiel); if (!g) { G.set(spiel, (g = { spiel, saison: saison || gSeason(spiel), xml: [], arc: [], pk: [], files: [], merged: [], ergebnis: '', gegner: '', datum: '' })); } if (saison && !g.saison) g.saison = saison; return g; };
-  for (const x of ((ST.arc && ST.arc.items) || []).filter((y) => !arcHidden(y))) {
-    const g = get(gKey('a:' + x.id, x.spiel), x.saison); if (!g) continue;
-    (x.typ === 'spiel-xml' ? g.xml : g.arc).push(x);
-    if (x.ergebnis && !g.ergebnis) g.ergebnis = x.ergebnis; if (x.gegner && !g.gegner) g.gegner = x.gegner; if (x.datum && !g.datum) g.datum = x.datum;
-  }
-  for (const p of visPk()) {
-    const k = p.spiel ? { spiel: p.spiel } : keyOfName(p.name);
-    const g = get(gKey('p:' + p.id, k ? k.spiel : ''), p.saison); if (g) g.pk.push(p);
-  }
-  for (const f of visFiles()) { const g = get(gKey('d:' + f.id, f.game), f.saison); if (g) g.files.push(f); }
-  for (const [from, to] of Object.entries(ST.ord.merge || {})) { const g = G.get(gResolve(to)); if (g && from !== g.spiel) g.merged.push(from); }
-  return [...G.values()];
-}
-function renderGames() {
-  const el = $('#pkgList');
-  if (ST.game) return renderGame(ST.game);
-  const F = ST.af, q = ST.q.trim().toLowerCase();
-  const L = gameList().filter((g) => (!F.s || g.saison === F.s) && (!q || [g.spiel, g.gegner, g.ergebnis, ...g.merged].join(' ').toLowerCase().includes(q))).sort((a, b) => (b.saison || '').localeCompare(a.saison || '') || b.spiel.localeCompare(a.spiel, 'de', { numeric: true }));
-  if (!L.length && !visFiles().some((f) => f.where === 'game') && !ST.arc) { el.innerHTML = '<div class="empty">Lade …</div>'; return; }
-  gamesOverview(L, el);
-  if (!L.length) el.insertAdjacentHTML('beforeend', '<div class="empty">Noch keine Spiele. Sie entstehen aus dem Archiv, den Videos und hochgeladenen Dateien.</div>');
-}
-function renderGame(key) {
-  const el = $('#pkgList'), g = gameList().find((x) => x.spiel === key);
-  if (!g) { ST.game = null; return renderGames(); }
-  const sec = (t, inner) => `<div class="gsec"><div class="ghead">${t}</div>${inner}</div>`;
-  const xml = g.xml.length ? g.xml.sort((a, b) => String(b.hochgeladen).localeCompare(String(a.hochgeladen))).map(arcCard).join('') : '<div class="dim gnone">Keine XML</div>';
-  const pk = g.pk.length ? g.pk.sort((a, b) => String(a.art || '').localeCompare(String(b.art || '')) || String(b.updated).localeCompare(String(a.updated))).map((p) => `<button class="pk" data-p="${esc(p.id)}"><span class="th" style="${p.thumb ? `background-image:url('${esc(p.thumb)}')` : ''}"></span><span class="inf"><b>${esc(pkName(p))}</b><span class="meta">${p.art ? esc(p.art) + ' · ' : ''}${p.clips || 0} Clips · ${fmt(p.dur)}</span></span><span class="gdl" data-gdl="${esc(p.id)}" title="Herunterladen">⬇</span><span class="gdl" data-gmv="${esc(p.id)}" title="Anderem Spiel zuordnen">⇄</span></button>`).join('') : '<div class="dim gnone">Keine Videos</div>';
-  const arc = g.arc.length ? g.arc.sort((a, b) => String(a.art).localeCompare(String(b.art))).map(arcCard).join('') : '<div class="dim gnone">Nichts im Archiv</div>';
-  const fl = g.files.sort((a, b) => String(b.at).localeCompare(String(a.at))).map((f) => fileRow(f)).join('') || '<div class="dim gnone">Keine eigenen Dateien. Mit „＋ Dateien“ oder per Ziehen (Mac) hinzufügen.</div>';
-  el.innerHTML = `<div class="ghero"><button class="back2" id="gBack">‹ Alle Spiele</button><h2>${esc(g.spiel)}</h2><div class="meta">${[g.datum, g.ergebnis, g.saison ? 'Saison ' + g.saison : ''].filter(Boolean).map(esc).join(' · ')}</div>
-    ${g.merged.length ? `<div class="merged">Zusammengefasst aus: ${g.merged.map((m) => `<span>${esc(m)} <button data-unm="${esc(m)}" title="Wieder trennen">trennen</button></span>`).join('')}</div>` : ''}
-    <div class="gact"><button id="gDl">⬇ Alles herunterladen</button><button id="gLink">Link kopieren</button><button id="gMrg">Mit anderem Spiel zusammenfassen …</button>${CFG.f ? '<button id="gUp">＋ Dateien</button>' : ''}</div></div>`
-    + sec('Videos', `<div class="ggrid">${pk}</div>`) + sec('Dateien', `<div class="ggrid">${fl}</div>`) + sec('XML', `<div class="ggrid">${xml}</div>`) + sec('Archiv', `<div class="ggrid">${arc}</div>`);
-  $('#gMrg').onclick = () => pickGame(`Welches Spiel gehört mit zu „${g.spiel}“? (wird hier hineingenommen)`, (k) => { if (k && k !== g.spiel) gMerge([k], g.spiel); });
-  const gu = $('#gUp'); if (gu) gu.onclick = () => fileIn({ where: 'game', game: g.spiel, label: `zum Spiel „${g.spiel}“` });
-  el.querySelectorAll('[data-unm]').forEach((b) => (b.onclick = () => saveOrd((o) => { delete o.merge[b.dataset.unm]; })));
-  $('#gBack').onclick = () => { ST.game = null; renderView(); };
-  $('#gDl').onclick = () => dlGame(g); $('#gLink').onclick = () => shareLink('g', g.spiel);
-  el.querySelectorAll('[data-gdl]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); dlPkg(b.dataset.gdl); }));
-  el.querySelectorAll('[data-gmv]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const id = b.dataset.gmv; pickGame(`„${pkName(pkgById(id))}“ gehört zu`, (k) => gAssign(['p:' + id], k), { none: true }); }));
-  el.querySelectorAll('.pk').forEach((b) => (b.onclick = () => openPkg(b.dataset.p)));
-  wireArc(el, () => renderGame(key));
-}
 
 // ZIP ohne Kompression (XML sind klein), Dateinamen in UTF-8
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -1050,7 +960,7 @@ async function boot() {
   $('#noteOk').onclick = () => { $('#noteDlg').hidden = true; setFb(ST.cur, { n: $('#noteTxt').value.trim() }); };
   $('#btnOffline').onclick = () => offlineToggle();
   $('#q').oninput = (e) => { ST.q = e.target.value; renderView(); };
-  document.querySelectorAll('#views button[data-v]').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') ST.game = null; setView(b.dataset.v); }));
+  document.querySelectorAll('#views button[data-v]').forEach((b) => (b.onclick = () => { if (b.dataset.v === 'game') { ST.game = null; ST.opp = null; } setView(b.dataset.v); }));
   $('#layBtn').onclick = () => { const v = ST.view || 'pk'; ST.lay[v] = (ST.lay[v] || 'list') === 'list' ? 'grid' : 'list'; LS.set('hub-lay', ST.lay); renderView(); };
   $('#btnDlClip').onclick = () => { const { x } = curInfo(); if (!x || !x.c.file) return toast('Erst einen Clip wählen'); const name = dlName(`${x.c.nr || ''} ${x.c.name || ''}`) + (x.c.file.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0]; dlDialog('Clip herunterladen', [{ name, url: fileUrl(`pakete/${ST.pkg}/${x.c.file}`) }]); };
   wireDrop();

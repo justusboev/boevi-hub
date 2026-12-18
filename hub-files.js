@@ -42,21 +42,16 @@ function gMerge(keys, target) {
   toast(`${keys.filter((k) => k !== target).length} zusammengefasst in „${target}“`);
 }
 // Spiel aus Datei- oder Ordnernamen: 20231105_MS_MSV-RWE…, 2023-11-05 MSV-RWE, „20231105 MSV - RWE“
-function gDetect(name) {
-  const k = keyOfName(name); if (k) return k.spiel;
-  const m = /(\d{4})[-._]?(\d{2})[-._]?(\d{2})[ _.-]+(?:[A-Za-z0-9]{1,6}[ _]){0,3}?([A-Za-zÄÖÜäöüß0-9]{2,14})\s*[-–]\s*([A-Za-zÄÖÜäöüß0-9]{2,14})/.exec(String(name));
-  if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) return `${m[1]}${m[2]}${m[3]} ${m[4]}-${m[5]}`;
-  return '';
-}
-function gDay(name) { const m = /(?:^|[^0-9])(20\d{2})[-._]?(\d{2})[-._]?(\d{2})(?![0-9])/.exec(String(name)); return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? m[1] + m[2] + m[3] : ''; }
+function gDetect(name) { const g = gameParse(name); return g && g.home ? g.key : ''; }
+const gDay = (name) => normDate(name);
 function gMatch(key, games) {
   if (!key) return '';
-  const low = key.toLowerCase(); const ex = games.find((g) => g.toLowerCase() === low); if (ex) return ex;
+  const id = gid(key); const ex = games.find((g) => gid(g) === id); if (ex) return ex;
   const day = games.filter((g) => g.slice(0, 8) === key.slice(0, 8));
   return day.length === 1 ? day[0] : key; // gleicher Tag, nur ein Spiel: das ist es
 }
 const seasonFromPath = (path) => { const m = /(?:saison\s*)?(20\d{2})\s*[-_/]\s*(\d{2}|20\d{2})/i.exec(path || ''); return m ? `${m[1]}-${String(m[2]).slice(-2)}` : ''; };
-const gSeason = (key) => { const y = +String(key).slice(0, 4), mo = +String(key).slice(4, 6); return y > 1990 && mo >= 1 && mo <= 12 ? seasonOf(y, mo) : ''; };
+const gSeason = (key) => ymdSeason(normDate(key));
 
 // Spiel auswählen (mit Suche), „Neues Spiel“ oder „Keinem Spiel“
 function pickGame(title, cb, opt = {}) {
@@ -173,7 +168,7 @@ async function dropFiles(dt) {
 function upCtx() {
   if (ST.view === 'pk') return { where: 'pk', folder: ST.dir || '', label: ST.dir ? `in den Ordner „${ST.dir}“` : 'zu den Videos (oberste Ebene)' };
   if (ST.view === 'game' && ST.game) return { where: 'game', game: ST.game, label: `zum Spiel „${ST.game}“` };
-  if (ST.view === 'game') return { where: 'game', label: 'zu den Spielen (wird am Namen erkannt)' };
+  if (ST.view === 'game') return { where: 'game', label: 'zu den Spielen (Spiel wird am Namen erkannt, sonst ins Archiv)' };
   return { where: 'arc', label: 'ins Archiv' };
 }
 async function prepareUpload(list, ctx = upCtx()) {
@@ -318,10 +313,10 @@ const nowSeason = () => { const d = new Date(); return seasonOf(d.getFullYear(),
 function gamesOverview(L, el) {
   if (!ST.sopen) ST.sopen = LS.get('hub-sopen', {});
   const F = ST.af, q = ST.q.trim().toLowerCase(), all = !!q || !!F.s;
-  const un = visFiles().filter((f) => f.where === 'game' && !gKey('d:' + f.id, f.game) && (!q || f.name.toLowerCase().includes(q)));
+  const un = [];
   const S = ST.sel, sel = ST.gsel;
   const tog = (k) => { if (S.has(k)) S.delete(k); else S.add(k); renderView(); };
-  let html = `<div class="gbar"><span class="dim">${L.length} Spiel${L.length === 1 ? '' : 'e'}</span><span class="grow"></span>${upButtons()}<button id="gSel" class="${sel ? 'on' : ''}">${sel ? 'Fertig' : 'Auswählen'}</button></div>`;
+  let html = gBar();
   if (un.length) html += `<div class="shead open nz"><b>Nicht zugeordnet</b><span class="dim">${un.length} Datei${un.length === 1 ? '' : 'en'} · per „…“ oder Auswählen einem Spiel zuordnen</span></div>${un.map((f) => fileRow(f, { sel })).join('')}`;
   const groups = []; for (const g of L) { const s = g.saison || '–'; let G = groups.find((x) => x.s === s); if (!G) groups.push((G = { s, L: [] })); G.L.push(g); }
   for (const G of groups) {
@@ -330,10 +325,9 @@ function gamesOverview(L, el) {
     if (open) html += G.L.map((g) => `<button class="game${S.has('g:' + g.spiel) ? ' sel' : ''}" data-g="${esc(g.spiel)}">${sel ? '<span class="ck"></span>' : ''}<b>${esc(g.spiel)}</b><span class="meta">${g.ergebnis ? esc(g.ergebnis) + ' · ' : ''}${g.xml.length} XML · ${g.pk.length} Video${g.pk.length === 1 ? '' : 's'} · ${g.arc.length} im Archiv${g.files.length ? ` · ${g.files.length} Datei${g.files.length === 1 ? '' : 'en'}` : ''}${g.merged.length ? ' · zusammengefasst' : ''}</span></button>`).join('');
   }
   el.innerHTML = html;
-  wireUpButtons(el);
   $('#gSel').onclick = () => { ST.gsel = !ST.gsel; ST.sel = new Set(); renderView(); };
   el.querySelectorAll('.shead[data-s]').forEach((b) => (b.onclick = () => { const s = b.dataset.s; const cur = b.classList.contains('open'); ST.sopen[s] = !cur; LS.set('hub-sopen', ST.sopen); renderView(); }));
-  el.querySelectorAll('.game').forEach((b) => (b.onclick = () => { if (sel) return tog('g:' + b.dataset.g); ST.game = b.dataset.g; renderView(); $('#pkgList').scrollTop = 0; }));
+  el.querySelectorAll('.game').forEach((b) => (b.onclick = () => { if (sel) return tog('g:' + b.dataset.g); ST.game = b.dataset.g; ST.opp = null; renderView(); $('#pkgList').scrollTop = 0; }));
   wireFiles(el, { sel: () => sel, toggle: tog });
   gSelBar();
 }
