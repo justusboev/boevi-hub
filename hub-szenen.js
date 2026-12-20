@@ -4,6 +4,10 @@
    Wird vor hub.js geladen: hier stehen nur Funktionen. */
 
 const PAD = 1; // Sekunden vor und nach jeder Szene
+// Namen vergleichbar machen: Umlaute wie im Deutschen, alle anderen Akzente weg (Coşkun = Coskun, Bulić = Bulic, Aljaž = Aljaz)
+const plNz = (x) => clubNz(String(x || '').replace(/[äÄ]/g, 'ae').replace(/[öÖ]/g, 'oe').replace(/[üÜ]/g, 'ue').replace(/ß/g, 'ss')
+  .replace(/[łŁ]/g, 'l').replace(/[đĐ]/g, 'd').replace(/[øØ]/g, 'o').replace(/[ıİ]/g, 'i').replace(/[æÆ]/g, 'ae')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 // ---------------------------------------------------------------- Spieler (Fotos in spieler/, eigene in _spieler.json)
 const PLAYERS0 = ['Besuschkow', 'Bitter', 'Blume', 'Bookjans', 'Borkowski', 'Braune', 'Bulic', 'Casar', 'Christensen', 'Coskun', 'Ens', 'Fleckstein', 'Gorczycki', 'Haddou', 'Jennissen', 'Jessen', 'Kother', 'Krüger', 'Lobinger', 'Noß', 'Remmert', 'Rinke', 'Safi', 'Schlicke', 'Stahl', 'Sussek', 'Symalla', 'Viet'];
 const plSlug = (n) => String(n).replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -15,13 +19,13 @@ function players() {
     const p = { ...(i >= 0 ? base[i] : { foto: '', alias: [] }), ...x, foto: x.foto || (i >= 0 ? base[i].foto : ''), alias: x.alias || [] };
     if (i >= 0) base[i] = p; else base.push(p);
   }
-  for (const p of base) { p.nz = clubNz(p.n); p.al = (p.alias || []).map(clubNz).filter(Boolean); }
+  for (const p of base) { p.nz = plNz(p.n); p.al = (p.alias || []).map(clubNz).filter(Boolean); }
   ST._pl = base.sort((a, b) => a.n.localeCompare(b.n, 'de')); ST._plv = ST.plx; ST._plm = new Map();
   return ST._pl;
 }
 // voller Name aus der XML (Lex-Tyger Lobinger, Can Beklan Coşkun) oder nur der Nachname -> unser Spieler
 function plOf(name) {
-  const z = clubNz(name); if (!z) return null; players();
+  const z = plNz(name); if (!z) return null; players();
   if (ST._plm.has(z)) return ST._plm.get(z);
   const L = ST._pl.filter((p) => !p.hidden), toks = z.split(' ');
   let p = L.find((x) => x.nz === z || x.al.includes(z)) || L.find((x) => toks[toks.length - 1] === x.nz) || (toks.length > 1 ? L.find((x) => toks.includes(x.nz) || x.al.some((a) => toks.includes(a))) : null) || null;
@@ -70,15 +74,15 @@ function teamSets(d) {
   const cnt = new Map(), oppTeams = new Set();
   const pairs = [['Player', 'Team'], ['Winner', 'WinnerTeam'], ['Loser', 'LoserTeam'], ['Fouler', 'TeamFouler'], ['Fouled', 'TeamFouled']];
   for (const i of d.inst) {
-    const tm = LBL(i, 'Team'); if (tm && !isUs(tm)) oppTeams.add(clubNz(tm));
-    for (const [pn, tn] of pairs) { const p = LBL(i, pn), t = LBL(i, tn); if (!p || !t) continue; const z = clubNz(p), c = cnt.get(z) || [0, 0]; c[isUs(t) ? 0 : 1]++; cnt.set(z, c); }
+    const tm = LBL(i, 'Team'); if (tm && !isUs(tm)) oppTeams.add(plNz(tm));
+    for (const [pn, tn] of pairs) { const p = LBL(i, pn), t = LBL(i, tn); if (!p || !t) continue; const z = plNz(p), c = cnt.get(z) || [0, 0]; c[isUs(t) ? 0 : 1]++; cnt.set(z, c); }
   }
   const ours = new Set(), opp = new Set();
   for (const [z, [u, o]] of cnt) (u >= o ? ours : opp).add(z);
   return { ours, opp, oppTeams: [...oppTeams] };
 }
 // Gegenspieler oder Teamzeile des Gegners („FC Würzburger Kickers Tackle defending“)
-const isOpp = (d, name) => { const z = clubNz(name); if (d.teams.opp.has(z) && !d.teams.ours.has(z)) return true; return d.teams.oppTeams.some((t) => z.startsWith(t + ' ')); };
+const isOpp = (d, name) => { const z = plNz(name); if (d.teams.opp.has(z) && !d.teams.ours.has(z)) return true; return d.teams.oppTeams.some((t) => z.startsWith(t + ' ')); };
 const EV_DE = { Pass: 'Pass', 'Tackling game': 'Zweikampf', 'Throw-in': 'Einwurf', Foul: 'Foul', 'Free kick': 'Freistoß', 'Corner kick': 'Ecke', ShotAtGoal: 'Torschuss', 'Goal kick': 'Abstoß', Cross: 'Flanke', BallClaiming: 'Ballgewinn', KickOff: 'Anstoß', Caution: 'Karte', Substitution: 'Wechsel', Offside: 'Abseits', BallDeflection: 'Abgefälscht', Goal: 'Tor', Interception: 'Abgefangen' };
 const evDe = (e) => EV_DE[e] || e || 'Szene';
 // Ergebnis einer Aktion aus Sicht eines Spielers: true erfolgreich, false nicht, null unbekannt
@@ -298,8 +302,8 @@ function editClub(k, preset) {
   edDialog(c ? `Verein „${c.name}“` : 'Neuer Verein', { name: row ? row[1] : '', kz: row ? [row[0], ...row[2]].join(', ') : preset || '', kzLabel: 'Kürzel und Schreibweisen (das erste ist das Kürzel), mit Komma getrennt', img: c ? (c.url || (c.logo ? `logos/${c.logo}.png` : '')) : '', w: 160, h: 160, type: 'image/png' }, async (v) => {
     if (!v.kz.length) return toast('Bitte mindestens ein Kürzel eintragen');
     const list = (await getJson('_vereine.json', CFG.f).catch(() => null) || { clubs: [] }).clubs || [];
-    const key = (row ? row[0] : v.kz[0]).toUpperCase(), old = list.find((x) => clubNz(x.k) === clubNz(key));
-    const item = { k: key, name: v.name, alias: v.kz.filter((x) => clubNz(x) !== clubNz(key)), logo: v.img || (old && old.logo) || '' };
+    const key = (row ? row[0] : v.kz[0]).toUpperCase(), old = list.find((x) => plNz(x.k) === plNz(key));
+    const item = { k: key, name: v.name, alias: v.kz.filter((x) => plNz(x) !== plNz(key)), logo: v.img || (old && old.logo) || '' };
     const next = [...list.filter((x) => x !== old), item];
     clubsAdd([item]); await saveExtra('_vereine.json', { v: 1, clubs: next }, 'hub-vereine'); renderSettings();
   });

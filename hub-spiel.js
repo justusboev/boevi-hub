@@ -19,8 +19,10 @@ const gid = (key) => { const g = gameParse(key); return g && g.opp ? g.id : Stri
 const gNice = (key) => { const g = gameParse(key); return g && g.home ? g.key : String(key || ''); };
 function keyOfName(name) { const g = gameParse(name); return g && g.home ? { spiel: g.key } : null; }
 // zu welchem Spiel gehört ein Archiv-Eintrag / ein Video (vor „von Hand“)
-const arcAuto = (x) => (x.typ === 'spiel-xml' || x.typ === 'spiel-video' || GAME_ARTS.includes(artNorm(x.art, x.name)) ? x.spiel || '' : '');
-const pkAuto = (p) => { if (p.art && !GAME_ARTS.includes(artNorm(p.art, p.name))) return ''; return p.spiel || (keyOfName(p.name) || {}).spiel || ''; };
+// Spiel aus dem Namen neu bestimmen (die Erkennung wird besser, alte Einträge sollen mitwandern); gespeichertes Spiel nur als Rückfall
+const reKey = (name, saved) => { const g = gameParse(name); return g && g.home && g.away && (!saved || !normDate(saved) || normDate(saved) === g.ymd) ? g.key : saved || ''; };
+const arcAuto = (x) => (x.typ === 'spiel-xml' || x.typ === 'spiel-video' || GAME_ARTS.includes(artNorm(x.art, x.name)) ? reKey(x.name, x.spiel) : '');
+const pkAuto = (p) => { if (p.art && !GAME_ARTS.includes(artNorm(p.art, p.name))) return ''; return reKey(p.name, p.spiel) || (keyOfName(p.name) || {}).spiel || ''; };
 const arcGame = (x) => gKey('a:' + x.id, arcAuto(x));
 const pkGame = (p) => gKey('p:' + p.id, pkAuto(p));
 

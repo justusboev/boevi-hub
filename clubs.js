@@ -6,7 +6,7 @@
 // [Kürzel, Name, weitere Schreibweisen, Logo-Datei]
 const CLUBS = [
   ['MSV', 'MSV Duisburg', ['MSVD', 'DUISBURG', 'MSV DUISBURG'], 'msv'],
-  ['AAC', 'Alemannia Aachen', ['ALE', 'AACHEN', 'ALEMANNIA', 'ALEMANNIA AACHEN', 'TSV ALEMANNIA AACHEN'], 'aachen'],
+  ['AAC', 'Alemannia Aachen', ['ALE', 'AACHEN', 'ALEMANNIA', 'ALEMANNIA AACHEN', 'TSV ALEMANNIA AACHEN', 'TSV ALEMANNIA', 'TSV AACHEN'], 'aachen'],
   ['F95', 'Fortuna Düsseldorf', ['FDU', 'DUS', 'FORTUNA DÜSSELDORF', 'DÜSSELDORF'], 'f95'],
   ['SCF', 'Fortuna Köln', ['FKO', 'FORTUNA KÖLN', 'SC FORTUNA KÖLN'], 'fkoeln'],
   ['FCH', 'Hansa Rostock', ['HRO', 'HANSA', 'HANSA ROSTOCK', 'FC HANSA ROSTOCK', 'ROSTOCK'], 'hansa'],
@@ -43,6 +43,17 @@ function clubsAdd(list) {
     if (i >= 0) CLUBS[i] = row; else CLUBS.push(row);
   }
   clubIndex();
+}
+// Vereine im Text finden, längste Schreibweise gewinnt: „TSV Alemannia Aachen“ ist Aachen, nur „TSV“ allein ist Havelse.
+// Liefert die Vereine in der Reihenfolge, in der sie vorkommen.
+function clubsIn(text) {
+  const tok = clubNz(text).split(' ').filter(Boolean), out = [];
+  for (let i = 0; i < tok.length;) {
+    let hit = null;
+    for (let n = Math.min(5, tok.length - i); n >= 1 && !hit; n--) { const c = CLUB_BY.get(tok.slice(i, i + n).join(' ')); if (c) hit = { c, n }; }
+    if (hit) { if (!out.some((x) => x.k === hit.c.k)) out.push(hit.c); i += hit.n; } else i++;
+  }
+  return out;
 }
 // Kürzel oder Name -> Verein (oder null)
 const clubOf = (s) => CLUB_BY.get(clubNz(s)) || null;
@@ -93,7 +104,15 @@ function gameParse(name) {
   }
   // 3) unbekanntes Paar (z.B. Gegner aus alten Saisons)
   if (!home && first) { home = first[3].toUpperCase(); away = first[4].toUpperCase(); team = first[2].replace(/[_\s]+$/, '').replace(/_/g, ' '); rest = after.slice(first.index + first[0].length).replace(/^[_\s.]+/, ''); }
+  // Gegenprobe: Steht ein Kürzel in Wahrheit in einem längeren Vereinsnamen (MSV-TSV_Alemannia_Aachen), gilt der lange Name
+  const cs = clubsIn(after);
+  if (cs.length >= 2 && !(cs.some((c) => c.k === home) && cs.some((c) => c.k === away))) {
+    const known = [home, away].filter((k) => clubOf(k));
+    if (known.length < 2 || cs.slice(0, 2).every((c) => c.k !== home || c.k !== away)) { home = cs[0].k; away = cs[1].k; }
+  }
+  // „Mannschaft“ vor dem Spiel (MS, U19 …) darf kein Vereinsname sein
+  if (team && clubsIn(team).length) team = team.split(/\s+/).filter((w) => !clubOf(w) && !/^(duisburg|aachen|essen|havelse|rot|weiss|weiß)$/i.test(w)).join(' ');
   const opp = home === HOME_CLUB ? away : away === HOME_CLUB ? home : away || home;
   return { ymd, home, away, opp, key: home ? `${ymd} ${home}-${away}` : ymd, id: `${ymd}|${opp || ''}`, team, rest };
 }
-if (typeof module !== 'undefined') module.exports = { CLUBS, clubOf, clubName, normDate, ymdDe, ymdSeason, gameParse, clubNz };
+if (typeof module !== 'undefined') module.exports = { CLUBS, clubOf, clubName, normDate, ymdDe, ymdSeason, gameParse, clubNz, clubsIn };
